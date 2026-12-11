@@ -71,6 +71,28 @@ else {
     $('profileGateDesc').textContent = 'مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.';
 } }
 
+async function loginAdmin(email, password) {
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    state.user = data.user;
+    await loadOwnProfile();
+    await loadStaff();
+    return state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r));
+}
+
+async function logoutAdmin() {
+    const { error } = await db.auth.signOut();
+    if (error) throw error;
+    state.user = null;
+    state.profile = null;
+    state.roles = [];
+    const { data, error: anonError } = await db.auth.signInAnonymously();
+    if (anonError) throw anonError;
+    state.user = data.user;
+    await loadOwnProfile();
+    await loadStaff();
+}
+
 function setPage(key, titleOverride) { state.activeSection = key; $('home').style.display = 'none'; $('page').classList.add('active'); $('crumbHome').href = `#${key}`; $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageLead').textContent = pages[key]?.[1] || ''; }
 
 function goHome() { location.hash = ''; }
@@ -94,7 +116,7 @@ function render() { const raw = decodeURIComponent(location.hash.slice(1)); if (
 
 window.addEventListener('hashchange', render);
 
-const moduleContext = { db, $, esc, panel, empty, groups, groupNames, subjectMark, subjectLabel, state, notify, formatPoints, updateHomeProfile, switchCurrentWeek };
+const moduleContext = { db, $, esc, panel, empty, groups, groupNames, subjectMark, subjectLabel, state, notify, formatPoints, updateHomeProfile, switchCurrentWeek, loginAdmin, logoutAdmin, render };
 const profileModule = createProfileModule(moduleContext);
 const learningModule = createLearningModule(moduleContext);
 const aboutModule = createAboutModule(moduleContext);
