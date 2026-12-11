@@ -5,15 +5,51 @@ import { switchCurrentWeek } from '../services/week-cycle.js';
 export function createAdminModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel } = ctx;
   const { state } = ctx;
+  const { loginAdmin, logoutAdmin, render } = ctx;
+  let loginMessage = '';
+  let loginError = false;
 async function renderAdmins() {
     const body = $('pageBody');
     if (!state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r))) {
-        body.innerHTML = empty('هذه المساحة مخصصة للفريق المخوّل فقط.');
+        const signedIn = state.user && !state.user.is_anonymous;
+        body.innerHTML = `<section class="panel admin-login-panel"><div class="eyebrow">SMART EYE / SECURE ACCESS</div><h3 class="panel-title" style="margin:8px 0 5px">دخول الفريق</h3><p class="small muted">تُفتح لوحة الإدارة للحسابات المخوّلة فقط. يمكنك متابعة استخدام الموقع كزائر دون إنشاء حساب.</p>${signedIn ? '<div class="notice error">هذا الحساب لا يملك صلاحية دخول لوحة الإدارة.</div>' : ''}<form id="adminLoginForm" class="admin-login-form"><div class="field"><label for="adminLoginEmail">البريد الإلكتروني</label><input id="adminLoginEmail" name="email" type="email" autocomplete="username" required></div><div class="field"><label for="adminLoginPassword">كلمة المرور</label><input id="adminLoginPassword" name="password" type="password" autocomplete="current-password" required></div><button class="action" type="submit">دخول لوحة الإدارة</button><div id="adminLoginNotice" class="notice ${loginError ? 'error' : ''}">${esc(loginMessage)}</div></form>${signedIn ? '<button class="action secondary" id="adminSwitchAccount" type="button">تسجيل الخروج والعودة للزائر</button>' : ''}</section>`;
+        const form = $('adminLoginForm');
+        form.onsubmit = async (e) => {
+            e.preventDefault();
+            const button = form.querySelector('button[type="submit"]');
+            const notice = $('adminLoginNotice');
+            button.disabled = true;
+            notice.textContent = 'جارٍ التحقق من بيانات الدخول…';
+            notice.className = 'notice';
+            try {
+                const allowed = await loginAdmin(form.elements.email.value.trim(), form.elements.password.value);
+                if (!allowed) {
+                    loginMessage = 'تم تسجيل الدخول، لكن هذا الحساب غير مخوّل للإدارة.';
+                    loginError = true;
+                    render();
+                    return;
+                }
+                loginMessage = '';
+                loginError = false;
+                render();
+            } catch (err) {
+                notice.textContent = err.message || 'تعذّر تسجيل الدخول.';
+                notice.className = 'notice error';
+                button.disabled = false;
+            }
+        };
+        $('adminSwitchAccount')?.addEventListener('click', async () => {
+            const button = $('adminSwitchAccount');
+            button.disabled = true;
+            try { await logoutAdmin(); loginMessage = ''; loginError = false; render(); }
+            catch (err) { button.disabled = false; const n = $('adminLoginNotice'); n.textContent = err.message; n.className = 'notice error'; }
+        });
         return;
     }
     const owner = state.roles.includes('owner'), supervisor = state.roles.includes('supervisor'), setter = state.roles.includes('question_setter');
     const tabs = owner ? ['الرئيسية', 'الاختبارات', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'المتصدرون', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'] : supervisor ? ['المحتويات', 'الاختبارات'] : ['اختبارات المواد'];
-    body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
+    body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><div class="row"><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span><button class="action secondary" id="adminLogoutButton" type="button">تسجيل الخروج</button></div></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
+    $('adminLogoutButton')?.addEventListener('click', async () => { const b = $('adminLogoutButton'); b.disabled = true; try { await logoutAdmin(); render(); } catch (e) { b.disabled = false; adminError(e); } });
     body.querySelectorAll('[data-admin-tab]').forEach((b, i) => b.onclick = () => { body.querySelectorAll('[data-admin-tab]').forEach(x => x.classList.remove('active')); b.classList.add('active'); runAdminTab(tabs[i]).catch(adminError); });
     if (owner) {
         body.querySelector('[data-admin-tab="0"]').click();
@@ -510,4 +546,3 @@ async function renderSiteSettings() {
 
   return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminExams, renderAdminLeaders, renderAdminReports, renderAdminAudit, renderSiteSettings };
 }
- 
