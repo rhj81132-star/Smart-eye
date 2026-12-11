@@ -1,16 +1,14 @@
 import { db } from './supabase.js';
-import { groups, groupNames, pages } from './data.js';
+import { groups, groupNames, pages, subjectMark, subjectLabel } from './data.js';
 import { $, esc, panel, empty } from './ui.js';
 import { switchCurrentWeek } from './services/week-cycle.js';
-import { owlIcon } from './owl-icon.js';
 import { createProfileModule } from './modules/profile.js';
 import { createLearningModule } from './modules/learning.js';
 import { createAboutModule } from './modules/about.js';
 import { createAdminModule } from './modules/admin.js';
 
 
-const state = { user:null, profile:null, roles:[], currentWeek:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
-$('owlMark').innerHTML=owlIcon;
+const state = { user:null, profile:null, roles:[], currentWeek:null, activeSection:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
 
 const notify = (msg, type = '') => { const n = $('globalNotice'); n.className = 'wrap notice ' + type; n.textContent = msg || ''; };
 
@@ -47,13 +45,13 @@ async function loadStaff() { if (!state.user)
 else
     state.roles = (data || []).map(x => x.role_key); }
 
-async function loadCurrentWeek() { let current = null; const publicWeek = await db.from('site_public_week').select('week_number').maybeSingle(); if (!publicWeek.error)
+async function loadCurrentWeek() { try { await Promise.all([db.rpc('smart_eye_close_expired_exams'),db.rpc('smart_eye_close_expired_challenge_sessions')]); } catch (e) { console.warn('Expire scheduled work', e); } let current = null; const publicWeek = await db.from('site_public_week').select('week_number').maybeSingle(); if (!publicWeek.error)
     current = publicWeek.data?.week_number || null; if (!current) {
     const { data, error } = await db.from('weekly_exams').select('week_number').in('status', ['published', 'closed']).order('week_number', { ascending: false }).limit(1);
-    if (error)
-        throw error;
-    current = data?.[0]?.week_number || null;
-} state.currentWeek = current; $('weekLabel').textContent = state.currentWeek ? `الأسبوع ${state.currentWeek}` : 'الساحة المعرفية'; }
+    if (error) throw error; current = data?.[0]?.week_number || null;
+}
+if (!current) { const archive=await db.from('site_public_weeks').select('week_number').order('week_number',{ascending:false}).limit(1); if(archive.error) throw archive.error; current=archive.data?.[0]?.week_number || null; }
+state.currentWeek = current; const weekText = state.currentWeek ? `الأسبوع ${state.currentWeek}` : 'الأسبوع الأول'; $('weekLabel').textContent = weekText; for (const id of ['contentGateTitle','questionsGateTitle','challengesGateTitle']) { const el = $(id); if (el) el.textContent = `${id === 'contentGateTitle' ? 'محتويات' : id === 'questionsGateTitle' ? 'أسئلة' : 'تحديات'} ${weekText}`; } }
 
 async function loadSiteSettings() { const { data, error } = await db.from('site_public_settings').select('setting_key,setting_value'); if (error)
     throw error; const row = (data || []).find(x => x.setting_key === 'points_label'); if (row) {
@@ -73,13 +71,16 @@ else {
     $('profileGateDesc').textContent = 'مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.';
 } }
 
-function setPage(key, titleOverride) { $('home').style.display = 'none'; $('page').classList.add('active'); $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageLead').textContent = pages[key]?.[1] || ''; }
+function setPage(key, titleOverride) { state.activeSection = key; $('home').style.display = 'none'; $('page').classList.add('active'); $('crumbHome').href = `#${key}`; $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE'; $('pageLead').textContent = pages[key]?.[1] || ''; }
 
 function goHome() { location.hash = ''; }
 
 $('backHome').addEventListener('click', goHome);
+const menuToggle = $('menuToggle'), homeMenu = $('homeMenu');
+menuToggle?.addEventListener('click', () => { const open = homeMenu.hidden; homeMenu.hidden = !open; menuToggle.setAttribute('aria-expanded', String(open)); menuToggle.setAttribute('aria-label', open ? 'إغلاق القائمة' : 'فتح القائمة'); });
+homeMenu?.querySelectorAll('a').forEach(a => a.addEventListener('click', () => { homeMenu.hidden = true; menuToggle?.setAttribute('aria-expanded','false'); }));
 
-$('crumbHome').addEventListener('click', e => { e.preventDefault(); goHome(); });
+$('crumbHome').addEventListener('click', e => { e.preventDefault(); if (state.activeSection) location.hash = `#${state.activeSection}`; else goHome(); });
 
 function render() { const raw = decodeURIComponent(location.hash.slice(1)); if (!raw) {
     $('home').style.display = '';
@@ -89,11 +90,11 @@ function render() { const raw = decodeURIComponent(location.hash.slice(1)); if (
 } const [key, param] = raw.split('/'); if (!pages[key]) {
     goHome();
     return;
-} setPage(key); const body = $('pageBody'); body.innerHTML = '<div class="loading">جارٍ تحميل المحتوى…</div>'; notify(''); ({ profile: profileModule.renderProfile, questions: learningModule.renderQuestions, challenges: learningModule.renderChallenges, content: learningModule.renderContent, leaders: profileModule.renderLeaders, about: aboutModule.renderAbout, admins: adminModule.renderAdmins }[key] || (() => { }))(param).catch(e => { console.error(e); body.innerHTML = empty('تعذّر تحميل البيانات. حاول تحديث الصفحة.'); notify(e.message || 'حدث خطأ غير متوقع.', 'error'); }); }
+} setPage(key); const body = $('pageBody'); body.innerHTML = '<div class="loading">جارٍ تحميل المحتوى…</div>'; notify(''); ({ profile: profileModule.renderProfile, questions: learningModule.renderQuestions, challenges: learningModule.renderChallenges, content: learningModule.renderContent, leaders: profileModule.renderLeaders, about: aboutModule.renderAbout, admins: adminModule.renderAdmins, archive: learningModule.renderArchive }[key] || (() => { }))(param).catch(e => { console.error(e); body.innerHTML = empty('تعذّر تحميل البيانات. حاول تحديث الصفحة.'); notify(e.message || 'حدث خطأ غير متوقع.', 'error'); }); }
 
 window.addEventListener('hashchange', render);
 
-const moduleContext = { db, $, esc, panel, empty, groups, groupNames, state, notify, formatPoints, updateHomeProfile, switchCurrentWeek };
+const moduleContext = { db, $, esc, panel, empty, groups, groupNames, subjectMark, subjectLabel, state, notify, formatPoints, updateHomeProfile, switchCurrentWeek };
 const profileModule = createProfileModule(moduleContext);
 const learningModule = createLearningModule(moduleContext);
 const aboutModule = createAboutModule(moduleContext);
