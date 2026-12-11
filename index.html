@@ -1,175 +1,84 @@
-
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#160b12">
+  <meta name="theme-color" content="#1A070F">
   <meta name="description" content="SMART EYE — ساحة معرفية للأسئلة والتحديات والمنافسة الأكاديمية.">
-
   <title>SMART EYE</title>
-
+  <link rel="icon" type="image/svg+xml" href="/owl.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-
-  <link
-    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600&family=Manrope:wght@300;400;500;600&display=swap"
-    rel="stylesheet"
-  >
-
+  <link href="https://fonts.googleapis.com/css2?family=Beiruti:wght@300;400;500;600&family=Manrope:wght@300;400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/styles.css">
 </head>
-
 <body>
-
   <main id="home" class="wrap">
-
     <div class="topline">
-      <span class="week" id="weekLabel">الساحة المعرفية</span>
+      <span class="week">الساحة المعرفية</span>
       <span class="wordmark">SMART <span>EYE</span></span>
+      <button class="menu-toggle" id="menuToggle" type="button" aria-expanded="false" aria-controls="homeMenu" aria-label="فتح القائمة"><span></span><span></span></button>
     </div>
+    <nav class="home-menu" id="homeMenu" aria-label="التنقل الرئيسي" hidden>
+      <a href="#profile">الملف الشخصي</a><a href="#content">المحتويات</a><a href="#questions">الأسئلة</a><a href="#challenges">التحديات</a><a href="#leaders">المتصدّرون</a><a href="#archive">الأرشيف</a><a href="#about">وراء هذا العمل</a>
+    </nav>
 
     <header class="brand">
-
-      <div class="brand-lockup">
-        <div
-          class="owl"
-          id="owlMark"
-          role="img"
-          aria-label="بومة SMART EYE"
-        ></div>
-
-        <div class="hero-wordmark">
-          SMART <span>EYE</span>
-        </div>
-      </div>
-
+      <a class="brand-lockup" href="#" aria-label="SMART EYE — الصفحة الرئيسية">
+        <div class="hero-wordmark">SMART <span>EYE</span></div>
+        <div class="owl" id="owlMark" role="img" aria-label="بومة SMART EYE"><img src="/owl.svg" alt="" aria-hidden="true"></div>
+      </a>
       <div class="hairline"></div>
-
-      <p class="intro">
-        حيث تُوزن المعرفة بحدّة الذهن، وتُقاس البصيرة بما تحصّده.
-        ساحةٌ تُختبر فيها العقول، وتُصاغ فيها المعرفة..
-        أسئلةٌ تتوالى، ونقاطٌ تُحصد، ومنافسةٌ تُحسم بحدة الذهن.
-      </p>
-
+      <p class="intro">مساحةٌ تُختبر فيها المعرفة، وتلتقي فيها دقّة الإجابة بسرعة البديهة؛ أسئلةٌ تُحرّك الفكر، وتحدياتٌ تمنح الاجتهاد أثره، ومنافسةٌ تُحسم بما يستحقّه كل إنجاز.</p>
     </header>
 
-    <section>
+    <section class="profile-entry">
+      <a class="gate profile" href="#profile">
+        <span class="num">01</span>
+        <strong id="profileGateTitle">أنشئ حسابك الشخصي</strong>
+        <span class="desc" id="profileGateDesc">مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.</span>
+        <span class="arr">↙</span>
+      </a>
+    </section>
 
-      <h2 class="gate-title">مَـداخلُ السـاحة</h2>
-
+    <section class="entrances">
+      <div class="entrance-heading"><span class="week-caption" id="weekLabel">الأسبوع الأول</span><h2 class="gate-title">مَـداخلُ السـاحة</h2></div>
       <div class="grid">
-
-        <a class="gate profile" href="#profile">
-          <span class="num">01</span>
-
-          <strong id="profileGateTitle">
-            أنشئ حسابك الشخصي
-          </strong>
-
-          <span class="desc" id="profileGateDesc">
-            مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.
-          </span>
-
-          <span class="arr">↙</span>
-        </a>
-
-        <a class="gate" href="#questions">
-          <span class="num">02</span>
-          <strong>الأسئلة</strong>
-
-          <span class="desc">
-            اختبر حصيلتك، وتقدّم بما تحققه من درجات.
-          </span>
-
-          <span class="arr">↙</span>
-        </a>
-
-        <a class="gate" href="#challenges">
-          <span class="num">03</span>
-          <strong>التحديات</strong>
-
-          <span class="desc">
-            ميادينٌ للمنافسة تتجاوز حدود المألوف،
-            تحدياتٌ تستنفر الفكر وتصقل المهارة،
-            ولكلّ إنجازٍ نقاطه.
-          </span>
-
-          <span class="arr">↙</span>
-        </a>
-
         <a class="gate" href="#content">
-          <span class="num">04</span>
-          <strong>المحتويات</strong>
-
-          <span class="desc">
-            مساحةٌ للمعرفة، تجمع المواد والدروس في موضعٍ واحد.
-          </span>
-
-          <span class="arr">↙</span>
+          <span class="num">02</span><strong id="contentGateTitle">محتويات الأسبوع الأول</strong>
+          <span class="desc">حيث تُعرّف المجالات التي تتوزّع عليها الأسئلة والتحديات؛ ثلاث ميادين، تتنوّع فيها المعارف وتتعدّد وجوه الاختبار.</span><span class="arr">↙</span>
         </a>
-
+        <a class="gate" href="#questions">
+          <span class="num">03</span><strong id="questionsGateTitle">أسئلة الأسبوع الأول</strong>
+          <span class="desc">أسئلةٌ تُمحّص الحصيلة، وتكشف دقّة المعرفة وسرعة البديهة، وتُترجم الإجابات إلى نقاطٍ تُضاف إلى رصيد المنافسة.</span><span class="arr">↙</span>
+        </a>
+        <a class="gate" href="#challenges">
+          <span class="num">04</span><strong id="challengesGateTitle">تحديات الأسبوع الأول</strong>
+          <span class="desc">ميادينٌ للمنافسة تتجاوز حدود المألوف، تحدياتٌ تستنفر الفكر وتصقل المهارة، ولكلّ إنجازٍ نقاطه.</span><span class="arr">↙</span>
+        </a>
         <a class="gate" href="#leaders">
-          <span class="num">05</span>
-          <strong>المتصدّرون</strong>
-
-          <span class="desc">
-            حيث تُرصد حصيلة المنافسة وتُرتّب المراتب وفق ما حُصد
-            من نقاط؛ أسماءٌ تتقدّم، وفوارقُ تُحسم،
-            وصدارةٌ لا تُنال إلا بالجدارة.
-          </span>
-
-          <span class="arr">↙</span>
+          <span class="num">05</span><strong>المتصدّرون</strong>
+          <span class="desc">حيث تُرصد حصيلة المنافسة وتُرتّب المراتب وفق ما حُصد من نقاط؛ أسماءٌ تتقدّم، وفوارقُ تُحسم، وصدارةٌ لا تُنال إلا بالجدارة.</span><span class="arr">↙</span>
         </a>
-
       </div>
     </section>
 
     <footer class="footer">
-      <a href="#about">
-        تم بإعداد <span>↖</span>
-      </a>
-
+      <a href="#about">تم بإعداد <span>↖</span></a>
+      <a href="#archive">الأرشيف الأسبوعي</a>
       <span>SMART EYE · 2026</span>
     </footer>
-
   </main>
 
-
   <section id="page" class="wrap page">
-
-    <button
-      class="back"
-      id="backHome"
-      aria-label="العودة للرئيسية"
-    >
-      ←
-    </button>
-
-    <a class="crumb" href="#" id="crumbHome">
-      SMART EYE
-      <span>/</span>
-      <b id="crumbName"></b>
-    </a>
-
+    <button class="back" id="backHome" aria-label="العودة للرئيسية">←</button>
+    <a class="crumb" href="#" id="crumbHome" aria-label="العودة إلى بداية القسم">SMART EYE <span>/</span> <b id="crumbName"></b></a>
     <h1 id="pageTitle"></h1>
-
     <p id="pageLead" class="lead"></p>
-
     <div id="pageBody"></div>
-
   </section>
 
-
-  <div
-    id="globalNotice"
-    class="wrap notice"
-    role="status"
-    aria-live="polite"
-  ></div>
-
-
+  <div id="globalNotice" class="wrap notice" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>
-
 </body>
 </html>
