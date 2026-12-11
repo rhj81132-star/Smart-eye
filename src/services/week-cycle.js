@@ -51,3 +51,4 @@ export async function switchCurrentWeek(db, { nextWeekNumber, currentWeek, userI
 
   return { week_number: nextWeekNumber };
 }
+ 
