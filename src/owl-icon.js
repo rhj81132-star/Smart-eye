@@ -11,3 +11,8 @@ export const owlIcon = `
   <path class="owl-beak" d="m30.2 42.1 2 3.5 2-3.5Z"/>
   <path class="owl-feet" d="M25.5 63.2 23.8 67m8.1-3.8V68m8.1-4.8 1.7 3.8"/>
 </svg>`;
+/** Inline SMART EYE owl mark wrapper. */
+export const owlIcon = `
+<span class="owl-mark" aria-hidden="true">
+  <img src="/owl.png" alt="" style="display:block;width:100%;height:auto;background:transparent;mix-blend-mode:lighten;opacity:0.9;" />
+</span>`;
