@@ -1,0 +1,513 @@
+import { db } from '../supabase.js';
+import { groups, groupNames } from '../data.js';
+import { switchCurrentWeek } from '../services/week-cycle.js';
+
+export function createAdminModule(ctx) {
+  const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel } = ctx;
+  const { state } = ctx;
+async function renderAdmins() {
+    const body = $('pageBody');
+    if (!state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r))) {
+        body.innerHTML = empty('هذه المساحة مخصصة للفريق المخوّل فقط.');
+        return;
+    }
+    const owner = state.roles.includes('owner'), supervisor = state.roles.includes('supervisor'), setter = state.roles.includes('question_setter');
+    const tabs = owner ? ['الرئيسية', 'الاختبارات', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'المتصدرون', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'] : supervisor ? ['المحتويات', 'الاختبارات'] : ['اختبارات المواد'];
+    body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
+    body.querySelectorAll('[data-admin-tab]').forEach((b, i) => b.onclick = () => { body.querySelectorAll('[data-admin-tab]').forEach(x => x.classList.remove('active')); b.classList.add('active'); runAdminTab(tabs[i]).catch(adminError); });
+    if (owner) {
+        body.querySelector('[data-admin-tab="0"]').click();
+    }
+    else {
+        body.querySelector('[data-admin-tab="0"]').click();
+    }
+}
+
+function adminError(e) { console.error(e); const host = $('adminTabBody'); if (host)
+    host.insertAdjacentHTML('afterbegin', `<div class="notice error">${esc(e.message || 'تعذّر تنفيذ العملية.')}</div>`); }
+
+async function runAdminTab(tab) {
+    if (tab === 'الرئيسية')
+        return renderAdminDashboard();
+    if (tab === 'الاختبارات' || tab === 'اختبارات المواد')
+        return renderAdminExams();
+    if (tab === 'التحديات')
+        return renderAdminChallenges();
+    if (tab === 'المحتويات')
+        return renderAdminContent();
+    if (tab === 'المستخدمون')
+        return renderAdminUsers(false);
+    if (tab === 'الصلاحيات')
+        return renderAdminUsers(true);
+    if (tab === 'المتصدرون')
+        return renderAdminLeaders();
+    if (tab === 'التقارير')
+        return renderAdminReports();
+    if (tab === 'سجل العمليات')
+        return renderAdminAudit();
+    if (tab === 'إعدادات الموقع')
+        return renderSiteSettings();
+}
+
+async function renderAdminDashboard() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ جمع مؤشرات الساحة…</div>';
+    const { data, error } = await db.from('admin_site_overview').select('*').maybeSingle();
+    if (error)
+        throw error;
+    const d = data || {};
+    const cards = [['المستخدمون', d.total_users], ['اختبارات منشورة', d.published_exams], ['محاولات مكتملة', d.submitted_exam_attempts], ['محاولات ملغاة', d.abandoned_exam_attempts], ['تحديات منشورة', d.published_challenges], ['مشاركات التحديات', d.total_challenge_submissions], ['محتويات منشورة', d.published_content_items], ['عمليات مسجلة', d.audit_events]];
+    host.innerHTML = `<div class="stat-grid">${cards.map(([k, v]) => `<div class="stat"><b>${Number(v || 0).toLocaleString('en-US')}</b><span>${k}</span></div>`).join('')}</div><div class="panel soft"><div class="eyebrow">نظرة تشغيلية</div><p class="small muted" style="line-height:2;margin:10px 0 0">هذه المؤشرات تُقرأ مباشرة من قاعدة البيانات. تُدار الاختبارات والتحديات والمحتويات من تبويباتها، وتُحفظ التغييرات في سجل العمليات حيث تكون المشغلات مفعّلة.</p></div>`;
+}
+
+async function renderAdminContent() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل المواد والمحتويات…</div>';
+    const [{ data: subjects, error: se }, { data: items, error: ie }] = await Promise.all([db.from('subjects').select('id,name_ar,group_key').eq('is_active', true).order('sort_order'), db.from('content_items').select('*').order('week_number', {ascending:false}).order('subject_id').order('sort_order')]);
+    if (se)
+        throw se;
+    if (ie)
+        throw ie;
+    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة المحتويات</h3><p class="small muted">إضافة الدروس وتعديلها وترتيبها ونشرها.</p></div><button class="action" id="newContent">إضافة درس</button></div><form id="contentEditor" class="panel soft hidden"><input type="hidden" id="contentId"><div class="field"><label>عنوان الدرس</label><input id="contentTitle" maxlength="180" required></div><div class="field"><label>المادة</label><div id="contentSubjectMark" class="selected-subject-mark">${subjectMark(subjects?.[0]?.id,18)}</div><select id="contentSubject" required>${(subjects || []).map(x => `<option value="${esc(x.id)}">${esc(x.name_ar)}</option>`).join('')}</select></div><div class="field"><label>نبذة اختيارية</label><textarea id="contentSummary" maxlength="1500"></textarea></div><div class="field"><label>صورة الدرس — اختيارية</label><input id="contentImage" type="file" accept="image/png,image/jpeg,image/webp"><p class="small dim">صورة واحدة، بحد أقصى 8MB.</p></div><div class="split"><div class="field"><label>الترتيب</label><input id="contentOrder" type="number" value="0"></div><div class="field"><label>الحالة</label><select id="contentStatus"><option value="draft">مسودة</option><option value="published">منشور</option></select></div></div><div class="page-tools"><button class="action">حفظ الدرس</button><button class="action secondary" type="button" id="previewContent">معاينة</button><button class="action secondary" type="button" id="cancelContent">إلغاء</button></div><div class="notice" id="contentNotice"></div><div id="contentPreview" class="preview-surface hidden"></div></form><div class="stack" id="contentList">${(items || []).length ? (items || []).map(x => `<article class="item-card"><div class="row"><div><h3>${esc(x.title)}</h3><p>${subjectMark(x.subject_id,16)}${esc((subjects || []).find(s => s.id === x.subject_id)?.name_ar || x.subject_id)} · الأسبوع ${x.week_number || 1} · ${x.status === 'published' ? 'منشور' : 'مسودة'} · ترتيب ${x.sort_order}</p></div><div class="page-tools"><button class="action secondary compact" data-content-order="up:${x.id}" aria-label="تقديم الدرس">↑</button><button class="action secondary compact" data-content-order="down:${x.id}" aria-label="تأخير الدرس">↓</button><button class="action secondary" data-edit-content="${x.id}">تعديل</button><button class="action danger" data-delete-content="${x.id}">حذف</button></div></div>${x.image_path ? `<img class="admin-content-thumb" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(x.image_path).data.publicUrl)}" alt="${esc(x.title)}" loading="lazy">` : ''}${x.summary ? `<p style="margin-top:10px">${esc(x.summary)}</p>` : ''}</article>`).join('') : empty('لا توجد دروس مضافة بعد.')}</div>`;
+    const form = $('contentEditor');
+    $('newContent').onclick = () => { form.classList.remove('hidden'); form.reset(); $('contentId').value = ''; $('contentStatus').value = 'draft'; const m=$('contentSubjectMark'); if(m) m.innerHTML=subjectMark($('contentSubject').value,18); };
+    $('contentSubject').onchange = () => { const m=$('contentSubjectMark'); if(m) m.innerHTML=subjectMark($('contentSubject').value,18); };
+    $('cancelContent').onclick = () => form.classList.add('hidden');
+    $('previewContent').onclick = () => { const sid=$('contentSubject').value, sub=subjects.find(x=>x.id===sid), host=$('contentPreview'); host.classList.remove('hidden'); host.innerHTML=`<div class="eyebrow">معاينة الدرس</div><h3 class="subject-heading">${subjectMark(sid,20)}${esc(sub?.name_ar||'')}</h3><h4>${esc($('contentTitle').value||'عنوان الدرس')}</h4><p class="small muted">${esc($('contentSummary').value||'لا توجد نبذة مضافة.')}</p>`; };
+    host.querySelectorAll('[data-content-order]').forEach(b => b.onclick = async () => { const [direction,id]=b.dataset.contentOrder.split(':'); const current=items.find(x=>x.id===id); if(!current)return; const siblings=items.filter(x=>x.subject_id===current.subject_id && Number(x.week_number||1)===Number(current.week_number||1)).sort((a,b)=>Number(a.sort_order)-Number(b.sort_order)); const at=siblings.findIndex(x=>x.id===id), target=siblings[at+(direction==='up'?-1:1)]; if(!target)return; const next=Number(target.sort_order||0), old=Number(current.sort_order||0); const updates=await Promise.all([db.from('content_items').update({sort_order:next}).eq('id',current.id),db.from('content_items').update({sort_order:old}).eq('id',target.id)]); const err=updates.find(x=>x.error)?.error; if(err)throw err; await renderAdminContent(); notify('تم تحديث ترتيب الدروس.','success'); });
+    host.querySelectorAll('[data-edit-content]').forEach(b => b.onclick = () => { const x = items.find(i => i.id === b.dataset.editContent); if (!x)
+        return; form.classList.remove('hidden'); $('contentId').value = x.id; $('contentTitle').value = x.title; $('contentSubject').value = x.subject_id; $('contentSubjectMark').innerHTML=subjectMark(x.subject_id,18); $('contentSummary').value = x.summary || ''; $('contentOrder').value = x.sort_order; $('contentStatus').value = x.status; form.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    host.querySelectorAll('[data-delete-content]').forEach(b => b.onclick = async () => { if (!confirm('حذف هذا الدرس نهائيًا؟'))
+        return; const { error } = await db.from('content_items').delete().eq('id', b.dataset.deleteContent); if (error)
+        throw error; await renderAdminContent(); notify('تم حذف الدرس.', 'success'); });
+    form.onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
+        const id = $('contentId').value, status = $('contentStatus').value; let image_path = null; const imageFile = $('contentImage').files?.[0]; if (imageFile) { if (imageFile.size > 8*1024*1024 || !['image/jpeg','image/png','image/webp'].includes(imageFile.type)) throw new Error('الصورة يجب أن تكون PNG أو JPG أو WebP وألا تتجاوز 8MB.'); const ext=imageFile.type==='image/png'?'png':imageFile.type==='image/webp'?'webp':'jpg'; image_path=`content/${Date.now()}-${crypto.randomUUID()}.${ext}`; const up=await db.storage.from('smart-eye-assets').upload(image_path,imageFile,{contentType:imageFile.type,upsert:false}); if(up.error) throw up.error; } else if(id) image_path=(items.find(x=>x.id===id)?.image_path || null); const existingContent = id ? items.find(x=>x.id===id) : null; const payload = { week_number: Number(existingContent?.week_number || state.currentWeek || 1), image_path, title: $('contentTitle').value.trim(), subject_id: $('contentSubject').value, summary: $('contentSummary').value.trim(), sort_order: Number($('contentOrder').value || 0), status, published_at: status === 'published' ? new Date().toISOString() : null, updated_by: state.user.id };
+        let res;
+        if (id)
+            res = await db.from('content_items').update(payload).eq('id', id);
+        else
+            res = await db.from('content_items').insert({ ...payload, created_by: state.user.id });
+        if (res.error)
+            throw res.error;
+        await renderAdminContent();
+        notify('تم حفظ الدرس.', 'success');
+    }
+    catch (err) {
+        $('contentNotice').textContent = err.message;
+        $('contentNotice').className = 'notice error';
+    }
+    finally {
+        b.disabled = false;
+    } };
+}
+
+async function renderAdminChallenges() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل التحديات…</div>';
+    const [{data:items,error},{data:attachments,error:attachmentError}] = await Promise.all([db.from('challenges').select('*').order('week_number',{ascending:false}).order('created_at',{ascending:false}),db.from('challenge_attachments').select('*').order('challenge_id').order('sort_order')]);
+    if (error) throw error; if (attachmentError) throw attachmentError;
+    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة التحديات</h3><p class="small muted">تجهيز التحدي ونشره ومراجعة المشاركات وإعلان النتائج.</p></div><button class="action" id="newChallenge">تحدٍ جديد</button></div><form id="challengeEditor" class="panel soft hidden"><input type="hidden" id="challengeId"><div class="field"><label>عنوان التحدي</label><input id="challengeTitle" maxlength="180" required></div><div class="field"><label>الوصف</label><textarea id="challengeDesc"></textarea></div><div class="split"><div class="field"><label>أقصى نقاط</label><input id="challengeMax" type="number" min="1" step="0.5" required></div><div class="field"><label>المدة بالدقائق</label><input id="challengeDuration" type="number" min="1" required></div></div><div class="field"><label>موعد إغلاق المشاركات عند النشر</label><input id="challengeClose" type="datetime-local"></div><div class="page-tools"><button class="action">حفظ التحدي</button><button class="action secondary" type="button" id="previewChallenge">معاينة</button><button class="action secondary" type="button" id="cancelChallenge">إلغاء</button></div><div class="notice" id="challengeEditNotice"></div><div id="challengePreview" class="preview-surface hidden"></div></form><div class="stack" id="challengeList">${(items || []).length ? (items || []).map(c => `<article class="item-card"><div class="row"><div><h3>${esc(c.title)}</h3><p>الأسبوع ${c.week_number || 1} · ${c.status === 'draft' ? 'مسودة' : c.status === 'published' ? 'منشور' : 'مغلق'} · الحد الأقصى ${formatPoints(c.max_points)} · ${c.duration_minutes} دقيقة</p></div><div class="page-tools"><button class="action secondary" data-edit-challenge="${c.id}">تعديل</button><button class="action secondary" data-attach-challenge="${c.id}">إضافة ملحق نصي</button><button class="action secondary" data-attach-image="${c.id}">إرفاق صورة</button><button class="action secondary" data-review-challenge="${c.id}">المشاركات والتقييم</button>${c.status === 'draft' ? `<button class="action" data-publish-challenge="${c.id}">نشر</button>` : ''}<button class="action danger" data-delete-challenge="${c.id}">حذف</button></div></div>${(attachments||[]).filter(a=>a.challenge_id===c.id).length?`<div class="challenge-attachments-list"><span class="eyebrow">الملاحق</span>${(attachments||[]).filter(a=>a.challenge_id===c.id).map(a=>`<div class="attachment-admin-row"><span>${a.attachment_type==='image'?'صورة':'نص'} · ${a.attachment_type==='image'?esc(a.alt_text||'مرفق بصري'):esc((a.text_content||'').slice(0,60))}</span><div><button class="action secondary compact" data-attachment-order="up:${a.id}">↑</button><button class="action secondary compact" data-attachment-order="down:${a.id}">↓</button><button class="action secondary compact" data-edit-attachment="${a.id}">تعديل</button><button class="action danger compact" data-delete-attachment="${a.id}">حذف</button></div></div>`).join('')}</div>`:''}</article>`).join('') : empty('لا توجد تحديات بعد.')}</div>`;
+    const form = $('challengeEditor');
+    $('newChallenge').onclick = () => { form.classList.remove('hidden'); form.reset(); $('challengeId').value = ''; };
+    $('cancelChallenge').onclick = () => form.classList.add('hidden');
+    $('previewChallenge').onclick = () => { const host=$('challengePreview'); host.classList.remove('hidden'); host.innerHTML=`<div class="eyebrow">معاينة التحدي</div><h3>${esc($('challengeTitle').value||'عنوان التحدي')}</h3><p class="small muted">${esc($('challengeDesc').value||'لا يوجد وصف بعد.')}</p><div class="page-tools"><span class="pill">${formatPoints($('challengeMax').value||0)} كحد أقصى</span><span class="pill">${Number($('challengeDuration').value||0)} دقيقة</span></div>`; };
+    host.querySelectorAll('[data-edit-challenge]').forEach(b => b.onclick = () => { const c = items.find(x => x.id === b.dataset.editChallenge); form.classList.remove('hidden'); $('challengeId').value = c.id; $('challengeTitle').value = c.title; $('challengeDesc').value = c.description || ''; $('challengeMax').value = c.max_points; $('challengeDuration').value = c.duration_minutes; $('challengeClose').value = c.closes_at ? new Date(c.closes_at).toISOString().slice(0, 16) : ''; form.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+    host.querySelectorAll('[data-delete-challenge]').forEach(b => b.onclick = async () => { if (!confirm('سيؤدي حذف التحدي إلى حذف ملاحقه ومشاركاته ونتائجه. هل تريد المتابعة؟'))
+        return; const { error } = await db.from('challenges').delete().eq('id', b.dataset.deleteChallenge); if (error)
+        throw error; await renderAdminChallenges(); notify('تم حذف التحدي.', 'success'); });
+    host.querySelectorAll('[data-attach-challenge]').forEach(b => b.onclick = async () => { const text = prompt('اكتب نص الملحق:'); if (!text?.trim())
+        return; const { data, error } = await db.from('challenge_attachments').select('sort_order').eq('challenge_id', b.dataset.attachChallenge).order('sort_order', { ascending: false }).limit(1); if (error)
+        throw error; const ins = await db.from('challenge_attachments').insert({ challenge_id: b.dataset.attachChallenge, attachment_type: 'text', text_content: text.trim(), sort_order: (data?.[0]?.sort_order || 0) + 1 }); if (ins.error)
+        throw ins.error; notify('تمت إضافة الملحق.', 'success'); });
+    host.querySelectorAll('[data-delete-attachment]').forEach(b=>b.onclick=async()=>{const a=attachments.find(x=>x.id===b.dataset.deleteAttachment);if(!a||!confirm('حذف هذا الملحق؟'))return;if(a.storage_path){const rm=await db.storage.from('smart-eye-assets').remove([a.storage_path]);if(rm.error)throw rm.error;}const del=await db.from('challenge_attachments').delete().eq('id',a.id);if(del.error)throw del.error;await renderAdminChallenges();notify('حُذف الملحق.','success');});
+    host.querySelectorAll('[data-edit-attachment]').forEach(b=>b.onclick=async()=>{const a=attachments.find(x=>x.id===b.dataset.editAttachment);if(!a)return;if(a.attachment_type==='text'){const text=prompt('عدّلي نص الملحق:',a.text_content||'');if(text===null)return;if(!text.trim())return notify('لا يمكن حفظ ملحق نصي فارغ.','error');const up=await db.from('challenge_attachments').update({text_content:text.trim()}).eq('id',a.id);if(up.error)throw up.error;}else{const alt=prompt('الوصف البديل للصورة:',a.alt_text||'');if(alt===null)return;const up=await db.from('challenge_attachments').update({alt_text:alt.trim()}).eq('id',a.id);if(up.error)throw up.error;}await renderAdminChallenges();notify('حُدّث الملحق.','success');});
+    host.querySelectorAll('[data-attachment-order]').forEach(b=>b.onclick=async()=>{const [direction,id]=b.dataset.attachmentOrder.split(':');const a=attachments.find(x=>x.id===id);if(!a)return;const siblings=attachments.filter(x=>x.challenge_id===a.challenge_id).sort((x,y)=>x.sort_order-y.sort_order);const index=siblings.findIndex(x=>x.id===id),other=siblings[index+(direction==='up'?-1:1)];if(!other)return;const [u1,u2]=await Promise.all([db.from('challenge_attachments').update({sort_order:other.sort_order}).eq('id',a.id),db.from('challenge_attachments').update({sort_order:a.sort_order}).eq('id',other.id)]);if(u1.error||u2.error)throw (u1.error||u2.error);await renderAdminChallenges();});
+    host.querySelectorAll('[data-attach-image]').forEach(b => b.onclick = () => { const picker=document.createElement('input'); picker.type='file'; picker.accept='image/png,image/jpeg,image/webp'; picker.onchange=async()=>{ const file=picker.files?.[0]; if(!file)return; if(file.size>8*1024*1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) return notify('الصورة يجب أن تكون PNG أو JPG أو WebP وألا تتجاوز 8MB.','error'); try { const ext=file.type==='image/png'?'png':file.type==='image/webp'?'webp':'jpg'; const path=`challenges/${b.dataset.attachImage}/${Date.now()}-${crypto.randomUUID()}.${ext}`; const up=await db.storage.from('smart-eye-assets').upload(path,file,{contentType:file.type}); if(up.error)throw up.error; const {data,error}=await db.from('challenge_attachments').select('sort_order').eq('challenge_id',b.dataset.attachImage).order('sort_order',{ascending:false}).limit(1); if(error)throw error; const ins=await db.from('challenge_attachments').insert({challenge_id:b.dataset.attachImage,attachment_type:'image',storage_path:path,alt_text:file.name,sort_order:(data?.[0]?.sort_order||0)+1}); if(ins.error)throw ins.error; notify('أُرفقت الصورة بالتحدي.','success'); } catch(err){notify(err.message,'error');} }; picker.click(); });
+    host.querySelectorAll('[data-publish-challenge]').forEach(b => b.onclick = async () => { const c = items.find(x => x.id === b.dataset.publishChallenge); const close = prompt('أدخل تاريخ ووقت الإغلاق بصيغة YYYY-MM-DD HH:MM'); if (!close)
+        return; const dt = new Date(close.replace(' ', 'T')); if (Number.isNaN(dt.getTime()) || dt <= new Date())
+        return notify('موعد الإغلاق غير صالح.', 'error'); if (!confirm('تأكيد نشر التحدي وفتح استقبال المشاركات؟'))
+        return; const { error } = await db.rpc('smart_eye_publish_challenge', { p_challenge_id: c.id, p_closes_at: dt.toISOString() }); if (error)
+        throw error; await renderAdminChallenges(); notify('تم نشر التحدي.', 'success'); });
+    host.querySelectorAll('[data-review-challenge]').forEach(b => b.onclick = () => renderChallengeReviews(b.dataset.reviewChallenge).catch(adminError));
+    form.onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
+        const id = $('challengeId').value, existingChallenge=id?items.find(x=>x.id===id):null, payload = { week_number: Number(existingChallenge?.week_number || state.currentWeek || 1), title: $('challengeTitle').value.trim(), description: $('challengeDesc').value.trim(), max_points: Number($('challengeMax').value), duration_minutes: Number($('challengeDuration').value) };
+        let res = id ? await db.from('challenges').update(payload).eq('id', id) : await db.from('challenges').insert({ ...payload, created_by: state.user.id });
+        if (res.error)
+            throw res.error;
+        await renderAdminChallenges();
+        notify('تم حفظ التحدي كمسودة.', 'success');
+    }
+    catch (err) {
+        $('challengeEditNotice').textContent = err.message;
+        $('challengeEditNotice').className = 'notice error';
+    }
+    finally {
+        b.disabled = false;
+    } };
+}
+
+async function renderChallengeReviews(challengeId) {
+    const host = $('adminTabBody');
+    const [{ data: c, error: ce }, { data: ss, error: se }] = await Promise.all([db.from('challenges').select('*').eq('id', challengeId).single(), db.from('challenge_submissions').select('id,user_id,answer_text,submitted_at').eq('challenge_id', challengeId).order('submitted_at')]);
+    if (ce)
+        throw ce;
+    if (se)
+        throw se;
+    const ids = (ss || []).map(s => s.user_id);
+    const [{ data: ps, error: pe }, { data: rr, error: re }] = await Promise.all([ids.length ? db.from('profiles').select('id,display_name').in('id', ids) : Promise.resolve({ data: [], error: null }), db.from('challenge_results').select('*').in('submission_id', (ss || []).map(s => s.id).length ? (ss || []).map(s => s.id) : ['00000000-0000-0000-0000-000000000000'])]);
+    if (pe)
+        throw pe;
+    if (re)
+        throw re;
+    const pm = new Map((ps || []).map(p => [p.id, p.display_name])), rm = new Map((rr || []).map(r => [r.submission_id, r]));
+    host.innerHTML = `<div class="panel soft"><div class="row"><div><h3 class="panel-title">مراجعة: ${esc(c.title)}</h3><p class="small muted">${ss.length} مشاركة · الحد الأعلى ${formatPoints(c.max_points)}</p></div><button class="action secondary" id="backChallenges">العودة للتحديات</button></div>${ss.length ? ss.map(s => { const r = rm.get(s.id); return `<article class="panel"><div class="row"><strong>${esc(pm.get(s.user_id) || 'مشارك')}</strong><span class="small dim">${new Date(s.submitted_at).toLocaleString('ar')}</span></div><div style="white-space:pre-wrap;line-height:2;margin:15px 0">${esc(s.answer_text)}</div><form data-review-form="${s.id}"><div class="split"><div class="field"><label>النقاط المستحقة</label><input name="points" type="number" min="0" max="${c.max_points}" step="0.5" required value="${r?.points_awarded ?? ''}"></div><div class="field"><label>المركز</label><input name="place" type="number" min="1" required value="${r?.place_number ?? ''}"></div></div><button class="action">حفظ التقييم</button></form></article>`; }).join('') : empty('لا توجد مشاركات حتى الآن.')}<div class="page-tools"><button class="action" id="releaseChallengeResults" ${!ss.length || ss.some(s => !rm.has(s.id)) || !c.closes_at || (new Date(c.closes_at)>new Date() && c.status!=='closed') ? 'disabled' : ''}>إعلان النتائج وإظهار المشاركات</button></div><div class="notice" id="releaseNotice">لا يمكن إعلان النتائج قبل إغلاق التحدي وتقييم جميع المشاركات.</div></div>`;
+    $('backChallenges').onclick = () => renderAdminChallenges();
+    host.querySelectorAll('[data-review-form]').forEach(f => f.onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
+        const points = Number(f.elements.points.value), place = Number(f.elements.place.value);
+        if (points > Number(c.max_points))
+            throw new Error('النقاط تتجاوز الحد الأعلى.');
+        const { error } = await db.from('challenge_results').upsert({ submission_id: f.dataset.reviewForm, points_awarded: points, place_number: place, reviewed_by: state.user.id, reviewed_at: new Date().toISOString() }, { onConflict: 'submission_id' });
+        if (error)
+            throw error;
+        notify('تم حفظ التقييم.', 'success');
+        await renderChallengeReviews(challengeId);
+    }
+    catch (err) {
+        notify(err.message, 'error');
+        b.disabled = false;
+    } });
+    const release = $('releaseChallengeResults');
+    if (release)
+        release.onclick = async () => { if (!confirm('إعلان النتائج سيجعل المشاركات والدرجات مرئية للجميع، وتُحتسب النقاط. هل تؤكد؟'))
+            return; const { error } = await db.rpc('smart_eye_release_challenge_results', { p_challenge_id: challengeId }); if (error)
+            throw error; notify('تم إعلان النتائج.', 'success'); await renderChallengeReviews(challengeId); };
+}
+
+async function renderAdminUsers(permissionMode) {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل دليل المستخدمين…</div>';
+    const [{ data: users, error: ue }, { data: subjects, error: se }, { data: notes, error: ne }] = await Promise.all([db.from('admin_user_directory').select('*').order('total_points', { ascending: false }), db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'), db.from('profile_notes').select('user_id,note_text')]);
+    if (ue)
+        throw ue;
+    if (se)
+        throw se;
+    if (ne)
+        throw ne;
+    const noteMap = new Map((notes || []).map(n => [n.user_id, n.note_text]));
+    host.innerHTML = `<div class="row"><div><h3 class="panel-title">${permissionMode ? 'الصلاحيات والمسؤولون' : 'إدارة المستخدمين'}</h3><p class="small muted">${users.length} حساب · الهوية الشرفية منفصلة عن الصلاحيات.</p></div><input id="userSearch" placeholder="بحث بالاسم…" style="max-width:240px;border:1px solid var(--line);background:var(--panel);padding:10px"></div><div class="stack" id="userDirectory">${users.map(u => userAdminCard(u, subjects, permissionMode, noteMap.get(u.user_id) || '')).join('')}</div>`;
+    host.querySelectorAll('[name=staffSubject]').forEach(sel => sel.onchange = () => { const mark=sel.parentElement.querySelector('.selected-subject-mark'); if(mark) mark.innerHTML=sel.value ? subjectMark(sel.value,16) : ''; });
+    $('userSearch').oninput = () => { const q = $('userSearch').value.trim().toLowerCase(); host.querySelectorAll('[data-user-card]').forEach(c => c.classList.toggle('hidden', !c.dataset.userName.includes(q))); };
+    host.querySelectorAll('[data-honor-save]').forEach(b => b.onclick = async () => { const id = b.dataset.honorSave, card = b.closest('[data-user-card]'), label = card.querySelector('[name=honor]').value.trim(), show = card.querySelector('[name=showHonor]').checked, sort_order=Number(card.querySelector('[name=honorOrder]').value||0); if (label) {
+        const { error } = await db.from('user_honorary_roles').upsert({ user_id: id, label, show_on_about: show, sort_order, updated_by: state.user.id }, { onConflict: 'user_id' });
+        if (error)
+            throw error;
+    }
+    else {
+        const { error } = await db.from('user_honorary_roles').delete().eq('user_id', id);
+        if (error)
+            throw error;
+    } notify('تم تحديث الهوية الشرفية.', 'success'); });
+    host.querySelectorAll('[data-role-save]').forEach(b => b.onclick = async () => { const id = b.dataset.roleSave; if (id === state.user.id) {
+        notify('لا يمكن تغيير صلاحيات حساب المالكة من هذه الشاشة.', 'error');
+        return;
+    } const card = b.closest('[data-user-card]'), role = card.querySelector('[name=staffRole]').value, subject = card.querySelector('[name=staffSubject]').value; const del = await db.from('staff_roles').delete().eq('user_id', id); if (del.error)
+        throw del.error; if (role) {
+        const ins = await db.from('staff_roles').insert({ user_id: id, role_key: role });
+        if (ins.error)
+            throw ins.error;
+    } const ds = await db.from('subject_question_setters').delete().eq('user_id', id); if (ds.error)
+        throw ds.error; if (role === 'question_setter' && subject) {
+        const ins = await db.from('subject_question_setters').insert({ user_id: id, subject_id: subject });
+        if (ins.error)
+            throw ins.error;
+    } notify('تم تحديث صلاحيات الحساب.', 'success'); await renderAdminUsers(true); });
+    host.querySelectorAll('[data-note-save]').forEach(b => b.onclick = async () => { const card = b.closest('[data-user-card]'); const { error } = await db.rpc('smart_eye_set_profile_note', { p_user_id: b.dataset.noteSave, p_note_text: card.querySelector('[name=profileNote]').value }); if (error)
+        throw error; notify('تم حفظ ملاحظة الملف الشخصي.', 'success'); });
+    host.querySelectorAll('[data-delete-user]').forEach(b => b.onclick = async () => { if (!confirm('حذف الحساب نهائيًا؟ ستُحذف بياناته ونتائجه ومشاركاته المرتبطة به.'))
+        return; const { error } = await db.rpc('owner_delete_member', { p_user_id: b.dataset.deleteUser }); if (error)
+        throw error; notify('تم حذف الحساب.', 'success'); await renderAdminUsers(permissionMode); });
+}
+
+function userAdminCard(u, subjects, permissionMode, noteText = '') { const role = (u.staff_roles || []).includes('owner') ? 'owner' : (u.staff_roles || []).includes('supervisor') ? 'supervisor' : (u.staff_roles || []).includes('question_setter') ? 'question_setter' : ''; const sub = (u.assigned_subject_ids || [])[0] || ''; return `<article class="item-card" data-user-card data-user-name="${esc((u.display_name || '').toLowerCase())}"><div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${new Date(u.account_created_at).toLocaleDateString('ar')}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الدور</label><select name="staffRole" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}><option value="">مشارك</option><option value="supervisor" ${role === 'supervisor' ? 'selected' : ''}>مشرف</option><option value="question_setter" ${role === 'question_setter' ? 'selected' : ''}>مُعدّ أسئلة المادة</option><option value="owner" ${role === 'owner' ? 'selected' : ''}>مالكة</option></select></div><div class="field"><label>المادة المسندة</label><div class="selected-subject-mark">${sub ? subjectMark(sub,16) : ''}</div><select name="staffSubject"><option value="">—</option>${subjects.map(s => `<option value="${s.id}" ${sub === s.id ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select></div></div><button class="action" data-role-save="${u.user_id}">حفظ الدور والإسناد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button><div class="field" style="margin-top:16px"><label>ملاحظة الملف الشخصي</label><textarea name="profileNote" placeholder="ملاحظة تظهر أعلى الملف الشخصي">${esc(noteText)}</textarea></div><button class="action secondary" data-note-save="${u.user_id}">حفظ الملاحظة</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}>حذف الحساب</button>`}</article>`; }
+
+async function renderAdminExams() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل مساحة إعداد الاختبارات…</div>';
+    const owner = state.roles.includes('owner'), setter = state.roles.includes('question_setter'), canEdit = owner || setter;
+    const [{ data: exams, error: ee }, { data: subjects, error: se }] = await Promise.all([
+        db.from('weekly_exams').select('*').order('week_number', { ascending: false }).order('group_key'),
+        db.from('subjects').select('id,name_ar,group_key,max_points,sort_order').eq('is_active', true).order('sort_order')
+    ]);
+    if (ee)
+        throw ee;
+    if (se)
+        throw se;
+    let week = state.currentWeek || exams[0]?.week_number || 1;
+    if (owner) {
+        const { data: w, error } = await db.from('site_weeks').select('week_number').eq('status', 'current').maybeSingle();
+        if (error)
+            throw error;
+        if (w?.week_number)
+            week = w.week_number;
+    }
+    else {
+        const { data: w, error } = await db.from('site_public_week').select('week_number').maybeSingle();
+        if (!error && w?.week_number)
+            week = w.week_number;
+    }
+    let assigned = [];
+    if (setter && !owner) {
+        const { data, error } = await db.from('subject_question_setters').select('subject_id').eq('user_id', state.user.id);
+        if (error)
+            throw error;
+        assigned = (data || []).map(x => x.subject_id);
+    }
+    const editableSubjects = subjects.filter(s => owner || (setter && assigned.includes(s.id)));
+    let groupKey = 'basic', subjectId = '', exam = null, questionRows = [], editId = null;
+    const groupFor = k => groups.find(g => g.key === k);
+    const groupExams = () => exams.filter(e => e.week_number === week);
+    const groupSubjects = () => subjects.filter(s => s.group_key === groupKey);
+    const allowedForGroup = () => editableSubjects.filter(s => s.group_key === groupKey);
+    function selectedExam() { return groupExams().find(e => e.group_key === groupKey) || null; }
+    function statusLabel(e) { return !e ? 'غير مُنشأ' : e.status === 'published' ? 'منشور' : e.status === 'closed' ? 'مغلق' : 'قيد الإعداد'; }
+    async function loadQuestions() {
+        exam = selectedExam();
+        if (!exam || !subjectId) {
+            questionRows = [];
+            return;
+        }
+        const q = await db.from('exam_questions').select('id,exam_id,subject_id,question_text,points,sort_order,image_path').eq('exam_id', exam.id).eq('subject_id', subjectId).order('sort_order');
+        if (q.error)
+            throw q.error;
+        questionRows = q.data || [];
+    }
+    function render() {
+        const g = groupFor(groupKey), e = selectedExam(), gSubjects = groupSubjects(), allowed = allowedForGroup();
+        if (setter && !owner) {
+            if (!allowed.length)
+                subjectId = '';
+            else if (!allowed.some(s => s.id === subjectId))
+                subjectId = allowed[0].id;
+        }
+        else if (!subjectId || !gSubjects.some(s => s.id === subjectId)) {
+            subjectId = gSubjects[0]?.id || '';
+        }
+        exam = e;
+        const groupButtons = groups.map(x => `<button class="tab ${x.key === groupKey ? 'active' : ''}" data-exam-group="${x.key}">${esc(x.name)}</button>`).join('');
+        const subjectOptions = gSubjects.filter(s => !setter || owner || assigned.includes(s.id)).map(s => `<option value="${s.id}" ${s.id === subjectId ? 'selected' : ''}>${esc(s.name_ar)} — ${s.max_points} درجات</option>`).join('');
+        host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة الاختبارات</h3><p class="small muted">الأسبوع ${week} · تحرير الأسئلة والإجابات والشروحات ومعاينة التجهيز.</p></div><span class="pill">${owner ? 'المالكة' : setter ? 'مُعدّ أسئلة المادة' : 'مشرف'}</span></div>
+   <div class="tabs">${groupButtons}</div>
+   <div class="panel soft"><div class="row"><div><div class="eyebrow">${esc(g.name)}</div><h3 class="panel-title" style="margin:6px 0">${e ? esc(e.title) : 'لم يُنشأ اختبار هذه المجموعة بعد'}</h3><p class="small muted">${e ? `${statusLabel(e)} · ${e.duration_minutes ? `${e.duration_minutes} دقيقة` : 'المدة لم تُحدد بعد'}` : 'يمكن تجهيز الاختبار الآن دون حسم مدة الاختبار.'}</p></div><span class="pill">${e ? statusLabel(e) : 'مسودة غير منشأة'}</span></div>
+   ${owner && !e ? `<button class="action" id="createExamShell">إنشاء مسودة الاختبار</button><p class="small dim">سيُنشأ كمسودة بلا مدة؛ تحديد المدة سيكون عند اعتماد سياسة النشر.</p>` : ''}
+   ${e ? `${owner && e.status === 'draft' ? `<form id="publishExamForm" class="publish-exam-form"><div class="split"><div class="field"><label>مدة الاختبار بالدقائق</label><input id="publishExamDuration" type="number" min="1" max="600" required value="${e.duration_minutes || 30}"></div><div class="field"><label>آخر موعد لاستقبال التسليم</label><input id="publishExamClose" type="datetime-local" required></div></div><button class="action">نشر الاختبار</button><p class="small dim">لن يُنشر الاختبار إلا بعد اجتياز فحص الجاهزية.</p><div class="notice" id="publishExamNotice"></div></form>` : ''}<div class="field" style="margin-top:17px"><label>المادة</label><div id="examSubjectMark" class="selected-subject-mark">${subjectMark(subjectId,18)}</div><select id="examSubject">${subjectOptions || '<option value="">لا توجد مادة مسندة لهذا الحساب</option>'}</select></div><div id="examQuestionList" class="stack"><div class="loading">جارٍ تحميل الأسئلة…</div></div>
+   ${canEdit && allowed.length ? `<div class="page-tools"><button class="action" id="newExamQuestion" ${e.status !== 'draft' ? 'disabled' : ''}>إضافة سؤال</button>${owner ? '<button class="action secondary" id="previewExam">معاينة الاختبار</button>' : ''}</div><div id="examQuestionEditor"></div>` : ''}
+   ` : ''}</div>
+   <div class="panel soft"><div class="row"><div><h3 class="panel-title">فحص الجاهزية</h3><p class="small muted">يتحقق من المواد الـ14 والدرجات والخيارات والإجابات الصحيحة.</p></div><button class="action secondary" id="validateWeek">فحص الأسبوع</button></div><div id="weekValidation" class="small muted"></div></div>`;
+        host.querySelectorAll('[data-exam-group]').forEach(b => b.onclick = async () => { groupKey = b.dataset.examGroup; subjectId = ''; editId = null; await loadQuestions(); render(); });
+        const subj = $('examSubject');
+        if (subj)
+            subj.onchange = async () => { subjectId = subj.value; const mark=$('examSubjectMark'); if(mark) mark.innerHTML=subjectMark(subjectId,18); editId = null; await loadQuestions(); renderQuestionList(); };
+        const create = $('createExamShell');
+        if (create)
+            create.onclick = async () => { if (!confirm(`إنشاء مسودة ${g.name} للأسبوع ${week}؟`))
+                return; create.disabled = true; try {
+                const { data, error } = await db.from('weekly_exams').insert({ week_number: week, group_key: groupKey, title: `اختبار الأسبوع ${week} — ${g.name}`, duration_minutes: null, status: 'draft' }).select('*').single();
+                if (error)
+                    throw error;
+                exams.push(data);
+                notify('أُنشئت مسودة الاختبار.', 'success');
+                render();
+            }
+            catch (err) {
+                notify(err.message, 'error');
+                create.disabled = false;
+            } };
+        const validate = $('validateWeek');
+        if (validate)
+            validate.onclick = async () => { validate.disabled = true; try {
+                const { data, error } = await db.rpc('smart_eye_validate_week', { p_week_number: week });
+                if (error)
+                    throw error;
+                $('weekValidation').innerHTML = (data || []).map(x => `<div class="panel soft"><strong>${esc(groupNames[x.group_key] || x.group_key)} — ${x.is_ready ? 'جاهز' : 'يحتاج استكمالًا'}</strong><div class="small" style="white-space:pre-wrap;margin-top:8px">${esc((x.issues || []).map(i => i.message + (i.subject_id ? ` (${subjects.find(s => s.id === i.subject_id)?.name_ar || i.subject_id})` : '')).join('\n') || 'لا توجد نواقص.')}</div></div>`).join('');
+            }
+            catch (err) {
+                $('weekValidation').textContent = err.message;
+            }
+            finally {
+                validate.disabled = false;
+            } };
+        const publishForm = $('publishExamForm');
+        if (publishForm) publishForm.onsubmit = async (ev) => { ev.preventDefault(); const btn=ev.submitter; btn.disabled=true; try {
+            const closesAt = new Date($('publishExamClose').value);
+            if (!Number.isFinite(closesAt.getTime()) || closesAt <= new Date()) throw new Error('حددي موعد إغلاق مستقبليًا.');
+            const { data: checks, error: checkError } = await db.rpc('smart_eye_validate_week', { p_week_number: week });
+            if (checkError) throw checkError;
+            const groupCheck = (checks || []).find(x => x.group_key === groupKey);
+            if (!groupCheck?.is_ready) throw new Error('لا يمكن نشر الاختبار قبل اكتمال جميع متطلبات هذه المجموعة. نفّذي فحص الجاهزية أولًا.');
+            const { error } = await db.rpc('smart_eye_publish_weekly_exam', { p_exam_id: e.id, p_duration_minutes: Number($('publishExamDuration').value), p_closes_at: closesAt.toISOString() });
+            if (error) throw error;
+            notify('نُشر الاختبار بنجاح.', 'success'); await renderAdminExams();
+        } catch(err) { $('publishExamNotice').textContent=err.message; $('publishExamNotice').className='notice error'; btn.disabled=false; } };
+        if (e) {
+            loadQuestions().then(renderQuestionList).catch(adminError);
+        }
+        const add = $('newExamQuestion');
+        if (add)
+            add.onclick = () => showQuestionEditor(null);
+        const preview = $('previewExam');
+        if (preview)
+            preview.onclick = () => previewExamNow();
+    }
+    function renderQuestionList() {
+        const box = $('examQuestionList');
+        if (!box)
+            return;
+        const canManage = owner || (setter && assigned.includes(subjectId));
+        box.innerHTML = questionRows.length ? questionRows.map((q, i) => `<article class="item-card"><div class="row"><div><span class="eyebrow">السؤال ${i + 1}</span><h3>${esc(q.question_text)}</h3>${q.image_path ? `<img class="question-image admin-question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال" loading="lazy">` : ''}<p>${subjectMark(subjectId,15)} ${q.points} درجات · ترتيب ${q.sort_order}</p></div><div class="page-tools">${canManage ? `<button class="action secondary" data-edit-question="${q.id}">تعديل</button>${exam?.status === 'draft' ? `<button class="action danger" data-delete-question="${q.id}">حذف</button>` : ''}` : ''}</div></div></article>`).join('') : empty('لا توجد أسئلة لهذه المادة بعد.');
+        box.querySelectorAll('[data-edit-question]').forEach(b => b.onclick = () => showQuestionEditor(b.dataset.editQuestion).catch(adminError));
+        box.querySelectorAll('[data-delete-question]').forEach(b => b.onclick = async () => { if (!confirm('حذف هذا السؤال من المسودة؟'))
+            return; const { error } = await db.from('exam_questions').delete().eq('id', b.dataset.deleteQuestion); if (error)
+            throw error; notify('تم حذف السؤال.', 'success'); await loadQuestions(); renderQuestionList(); });
+    }
+    async function showQuestionEditor(questionId) {
+        if (!canEdit || !exam || !(owner || assigned.includes(subjectId)))
+            return;
+        if (!questionId && exam.status !== 'draft')
+            return notify('لا يمكن إضافة سؤال جديد بعد نشر الاختبار؛ يمكن تصحيح الأسئلة الموجودة.', 'error');
+        let q = null, options = [], key = null;
+        if (questionId) {
+            const a = await db.from('exam_questions').select('id,question_text,points,image_path').eq('id', questionId).single();
+            if (a.error)
+                throw a.error;
+            q = a.data;
+            const [o, k] = await Promise.all([db.from('question_options').select('id,option_text,sort_order').eq('question_id', questionId).order('sort_order'), db.from('question_answer_keys').select('correct_option_id,explanation').eq('question_id', questionId).maybeSingle()]);
+            if (o.error)
+                throw o.error;
+            if (k.error)
+                throw k.error;
+            options = o.data || [];
+            key = k.data;
+        }
+        editId = questionId;
+        const box = $('examQuestionEditor');
+        box.innerHTML = `<form id="examQuestionForm" class="panel"><div class="row"><h3 class="panel-title">${q ? 'تصحيح السؤال' : 'إضافة سؤال جديد'}</h3><span class="eyebrow">${subjectMark(subjectId,16)}${esc(subjects.find(s => s.id === subjectId)?.name_ar || '')}</span></div><div class="field"><label>نص السؤال</label><textarea id="qeText" required maxlength="3000">${esc(q?.question_text || '')}</textarea></div><div class="field"><label>صورة السؤال — اختيارية</label><input id="qeImage" type="file" accept="image/png,image/jpeg,image/webp">${q?.image_path ? `<img class="question-image admin-question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="الصورة الحالية">` : ''}<p class="small dim">PNG أو JPG أو WebP، بحد أقصى 8MB.</p></div><div class="field"><label>درجة السؤال</label><input id="qePoints" type="number" min="0.25" step="0.25" required value="${q?.points ?? 1}"></div><div class="field"><label>الخيارات — اكتبي كل خيار في سطر مستقل (من 2 إلى 6)</label><textarea id="qeOptions" required>${esc(options.map(o => o.option_text).join('\n') || '\n\n\n')}</textarea></div><div class="field"><label>رقم الإجابة الصحيحة</label><select id="qeCorrect">${Array.from({ length: Math.max(2, options.length || 4) }, (_, i) => `<option value="${i + 1}" ${(options[i]?.id === key?.correct_option_id) ? 'selected' : ''}>الخيار ${i + 1}</option>`).join('')}</select></div><div class="field"><label>شرح الإجابة (اختياري)</label><textarea id="qeExplanation" maxlength="1500">${esc(key?.explanation || '')}</textarea></div><div class="page-tools"><button class="action">حفظ السؤال</button><button type="button" class="action secondary" id="cancelQuestionEdit">إلغاء</button></div><div id="qeNotice" class="notice"></div></form>`;
+        $('cancelQuestionEdit').onclick = () => { $('examQuestionEditor').innerHTML = ''; editId = null; };
+        $('qeOptions').addEventListener('input', () => { const count = $('qeOptions').value.split('\n').map(x => x.trim()).filter(Boolean).length; const sel = $('qeCorrect'), old = Number(sel.value) || 1; sel.innerHTML = Array.from({ length: Math.max(2, Math.min(6, count || 2)) }, (_, i) => `<option value="${i + 1}" ${i + 1 === Math.min(old, Math.max(2, count || 2)) ? 'selected' : ''}>الخيار ${i + 1}</option>`).join(''); });
+        $('examQuestionForm').onsubmit = async (ev) => { ev.preventDefault(); const b = ev.submitter; b.disabled = true; const notice = $('qeNotice'); try {
+            const opts = $('qeOptions').value.split('\n').map(x => x.trim()).filter(Boolean);
+            if (opts.length < 2 || opts.length > 6)
+                throw new Error('أدخلي خيارين إلى ستة خيارات.');
+            const correct = Number($('qeCorrect').value);
+            if (correct > opts.length)
+                throw new Error('رقم الإجابة الصحيحة أكبر من عدد الخيارات.');
+            const { data, error } = await db.rpc('smart_eye_save_exam_question', { p_question_id: questionId, p_exam_id: exam.id, p_subject_id: subjectId, p_question_text: $('qeText').value.trim(), p_points: Number($('qePoints').value), p_options: opts, p_correct_option_index: correct, p_explanation: $('qeExplanation').value.trim() });
+            if (error) throw error;
+            const savedQuestionId = questionId || data; const imageFile=$('qeImage').files?.[0]; if(imageFile){ if(imageFile.size>8*1024*1024 || !['image/jpeg','image/png','image/webp'].includes(imageFile.type)) throw new Error('الصورة يجب أن تكون PNG أو JPG أو WebP وألا تتجاوز 8MB.'); const ext=imageFile.type==='image/png'?'png':imageFile.type==='image/webp'?'webp':'jpg'; const path=`questions/${subjectId}/${Date.now()}-${crypto.randomUUID()}.${ext}`; const up=await db.storage.from('smart-eye-assets').upload(path,imageFile,{contentType:imageFile.type}); if(up.error)throw up.error; const imageUpdate=await db.from('exam_questions').update({image_path:path}).eq('id',savedQuestionId); if(imageUpdate.error)throw imageUpdate.error; }
+            notice.textContent = 'تم حفظ السؤال والإجابة والشرح.';
+            notice.className = 'notice success';
+            notify('تم حفظ السؤال.', 'success');
+            editId = null;
+            await loadQuestions();
+            renderQuestionList();
+            $('examQuestionEditor').innerHTML = '';
+        }
+        catch (err) {
+            notice.textContent = err.message;
+            notice.className = 'notice error';
+            b.disabled = false;
+        } };
+    }
+    async function previewExamNow() {
+        if (!owner || !exam)
+            return;
+        const box = $('weekValidation');
+        box.innerHTML = '<div class="loading">جارٍ تجهيز المعاينة…</div>';
+        const { data: q, error } = await db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path').eq('exam_id', exam.id).order('sort_order');
+        if (error)
+            throw error;
+        const ids = (q || []).map(x => x.id);
+        const [op, keys] = await Promise.all([ids.length ? db.from('question_options').select('question_id,option_text,sort_order').in('question_id', ids) : Promise.resolve({ data: [], error: null }), ids.length ? db.from('question_answer_keys').select('question_id,correct_option_id,explanation').in('question_id', ids) : Promise.resolve({ data: [], error: null })]);
+        if (op.error)
+            throw op.error;
+        if (keys.error)
+            throw keys.error;
+        const byOpt = new Map();
+        (op.data || []).forEach(o => { if (!byOpt.has(o.question_id))
+            byOpt.set(o.question_id, []); byOpt.get(o.question_id).push(o); });
+        const byKey = new Map((keys.data || []).map(k => [k.question_id, k]));
+        box.innerHTML = `<div class="panel"><div class="row"><h3 class="panel-title">معاينة إدارية — ${esc(exam.title)}</h3><button class="action secondary" id="closeExamPreview">إغلاق المعاينة</button></div><p class="small muted">معاينة فقط؛ لا تنشئ محاولة ولا تحفظ إجابات.</p>${(q || []).map((x, i) => { const opts = (byOpt.get(x.id) || []).sort((a, b) => a.sort_order - b.sort_order), k = byKey.get(x.id); return `<article class="question"><h4>${i + 1}. ${esc(x.question_text)} <span class="small dim">(${x.points})</span></h4>${x.image_path ? `<img class="question-image admin-question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(x.image_path).data.publicUrl)}" alt="صورة السؤال">` : ''}${opts.map((o, j) => `<div class="option" style="cursor:default"><span>${j + 1}.</span><span>${esc(o.option_text)}</span>${k?.correct_option_id && opts[j] && k.correct_option_id === opts[j].id ? '<span class="pill">الصحيحة</span>' : ''}</div>`).join('')}${k?.explanation ? `<p class="small muted">الشرح: ${esc(k.explanation)}</p>` : ''}</article>`; }).join('') || empty('لا توجد أسئلة للمعاينة.')}</div>`;
+        $('closeExamPreview').onclick = () => { box.innerHTML = ''; };
+    }
+    render();
+}
+
+async function renderAdminLeaders() { const host = $('adminTabBody'); const { data, error } = await db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(100); if (error)
+    throw error; host.innerHTML = panel(`<h3 class="panel-title">المتصدرون</h3>${(data || []).map(x => `<div class="leader-row"><span class="leader-rank ${x.rank_number>0&&x.rank_number<=3?'top':''}">${x.rank_number===1?'Ⅰ':x.rank_number===2?'Ⅱ':x.rank_number===3?'Ⅲ':`#${x.rank_number}`}</span><strong>${esc(x.display_name)}</strong><span class="leader-points">${formatPoints(x.total_points)}</span></div>`).join('') || empty('لا توجد نتائج بعد.')}`); }
+
+async function renderAdminReports() {
+    const host = $('adminTabBody'); host.innerHTML='<div class="loading">جارٍ إعداد التقارير…</div>';
+    const names=['admin_exam_analytics','admin_question_analytics','admin_challenge_analytics','admin_content_analytics'];
+    const titles=['إحصائيات الاختبارات','تحليل الأسئلة','إحصائيات التحديات','تغطية المحتويات'];
+    const labels={week_number:'الأسبوع',group_key:'المجموعة',exam_title:'الاختبار',exam_id:'معرّف الاختبار',subject_id:'رمز المادة',subject_name:'المادة',name_ar:'المادة',question_count:'عدد الأسئلة',total_questions:'إجمالي الأسئلة',attempt_count:'المحاولات',submitted_count:'المكتملة',average_score:'متوسط النتيجة',correct_rate:'نسبة الإجابة الصحيحة',challenge_title:'التحدي',submission_count:'المشاركات',results_count:'النتائج',content_count:'عدد الدروس',published_count:'المنشور',draft_count:'المسودات'};
+    const results=await Promise.all(names.map(n=>db.from(n).select('*').limit(100))); const error=results.find(r=>r.error)?.error; if(error)throw error;
+    host.innerHTML=results.map((r,i)=>`<section class="panel"><div class="row"><h3 class="panel-title">${titles[i]}</h3><span class="eyebrow">${r.data?.length||0} سجل</span></div>${(r.data||[]).length?`<div class="report-list">${r.data.map(row=>`<article class="report-card">${Object.entries(row).map(([k,v])=>`<div class="report-field"><span>${esc(labels[k]||k.replaceAll('_',' '))}</span><strong>${(k==='subject_name'||k==='name_ar')&&row.subject_id?subjectMark(row.subject_id,15):''}${esc(v===null||v===undefined?'—':typeof v==='object'?JSON.stringify(v):String(v))}</strong></div>`).join('')}</article>`).join('')}</div>`:empty('لا توجد بيانات لهذا التقرير بعد.')}</section>`).join('');
+}
+
+async function renderAdminAudit() { const host = $('adminTabBody'); const { data, error } = await db.from('audit_logs').select('*').order('occurred_at', { ascending: false }).limit(100); if (error)
+    throw error; host.innerHTML = panel(`<h3 class="panel-title">سجل العمليات — آخر 100 عملية</h3>${(data || []).map(x => `<div class="achievement"><div><strong>${esc(x.action)} · ${esc(x.table_name)}</strong><div class="small dim">${esc(x.record_id || '')} · ${x.actor_id === state.user.id ? 'بواسطتك' : esc(x.actor_id || 'النظام')}</div></div><span class="small dim">${new Date(x.occurred_at).toLocaleString('ar')}</span></div>`).join('') || empty('لا توجد عمليات مسجلة.')}`); }
+
+async function renderSiteSettings() {
+    const host = $('adminTabBody');
+    if (!state.roles.includes('owner')) {
+        host.innerHTML = empty('هذه الإعدادات متاحة للمالكة فقط.');
+        return;
+    }
+    const [{ data: weeks, error: we }, { data: setting, error: se }] = await Promise.all([db.from('site_weeks').select('*').order('week_number', { ascending: false }), db.from('site_settings').select('setting_value').eq('setting_key', 'points_label').maybeSingle()]);
+    if (we)
+        throw we;
+    if (se)
+        throw se;
+    const label = setting?.setting_value ? (typeof setting.setting_value === 'string' ? setting.setting_value : String(setting.setting_value).replace(/^"|"$/g, '')) : state.pointsLabel;
+    const current = weeks.find(w => w.status === 'current');
+    host.innerHTML = `<div class="panel soft"><div class="eyebrow">الهوية العامة</div><h3 class="panel-title" style="margin-top:8px">اسم وحدة النقاط</h3><p class="small muted">اسم واحد ينعكس على أرصدة النقاط في كامل الواجهة.</p><form id="pointsLabelForm"><div class="field"><label>اسم النقطة</label><input id="pointsLabelInput" maxlength="24" required value="${esc(label)}" placeholder="مثال: إيلو"></div><div class="small dim">معاينة: 20 ${esc(label)}</div><button class="action">حفظ الاسم</button><div id="pointsLabelNotice" class="notice"></div></form></div><div class="panel soft"><div class="eyebrow">الدورة الأسبوعية</div><h3 class="panel-title" style="margin-top:8px">إدارة الأسابيع</h3><p class="small muted">الأسبوع الحالي: ${current?.week_number ?? 'لم يُحدد'}. تغيير الأسبوع لا ينشر الاختبارات تلقائيًا.</p><form id="weekForm"><div class="field"><label>رقم الأسبوع الجديد</label><input id="newWeekNumber" type="number" min="1" required value="${current ? (current.week_number + 1) : 1}"></div><button class="action">اعتماد أسبوع حالي جديد</button><div class="notice" id="weekNotice"></div></form><div class="stack" style="margin-top:18px">${weeks.map(w => `<div class="row small"><span>الأسبوع ${w.week_number}</span><span class="pill">${w.status === 'current' ? 'حالي' : 'مؤرشف'}</span></div>`).join('') || empty('لم تُنشأ أسابيع بعد.')}</div></div>`;
+    $('pointsLabelForm').onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
+        const v = $('pointsLabelInput').value.trim();
+        if (!v)
+            throw new Error('اكتبي اسمًا صالحًا.');
+        const { error } = await db.from('site_settings').upsert({ setting_key: 'points_label', setting_value: v, updated_by: state.user.id }, { onConflict: 'setting_key' });
+        if (error)
+            throw error;
+        state.pointsLabel = v;
+        $('pointsLabelNotice').textContent = 'تم حفظ الاسم وتطبيقه عند تحميل الواجهات.';
+        $('pointsLabelNotice').className = 'notice success';
+    }
+    catch (err) {
+        $('pointsLabelNotice').textContent = err.message;
+        $('pointsLabelNotice').className = 'notice error';
+    }
+    finally {
+        b.disabled = false;
+    } };
+    $('weekForm').onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
+        const n = Number($('newWeekNumber').value);
+        if (weeks.some(w => w.week_number === n))
+            throw new Error('هذا الأسبوع موجود بالفعل.');
+        await switchCurrentWeek(db, { nextWeekNumber: n, currentWeek: current, userId: state.user.id });
+        state.currentWeek = n;
+        $('weekLabel').textContent = `الأسبوع ${n}`;
+        for (const [id,label] of [['contentGateTitle','محتويات'],['questionsGateTitle','أسئلة'],['challengesGateTitle','تحديات']]) { const el=$(id); if(el) el.textContent=`${label} الأسبوع ${n}`; }
+        await renderSiteSettings();
+        notify('تم اعتماد الأسبوع الجديد.', 'success');
+    }
+    catch (err) {
+        $('weekNotice').textContent = err.message;
+        $('weekNotice').className = 'notice error';
+    }
+    finally {
+        b.disabled = false;
+    } };
+}
+
+  return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminExams, renderAdminLeaders, renderAdminReports, renderAdminAudit, renderSiteSettings };
+}
+ 
