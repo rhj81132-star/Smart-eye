@@ -11,4 +11,3 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
 export const db = createClient(SUPABASE_URL || 'https://example.supabase.co', SUPABASE_KEY || 'missing-publishable-key', {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
-
