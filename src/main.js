@@ -6,6 +6,7 @@ import { createProfileModule } from './modules/profile.js';
 import { createLearningModule } from './modules/learning.js';
 import { createAboutModule } from './modules/about.js';
 import { createAdminModule } from './modules/admin.js';
+import { createSetupModule } from './modules/setup.js';
 
 
 const state = { user:null, profile:null, roles:[], currentWeek:null, activeSection:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
@@ -37,10 +38,11 @@ async function loadOwnProfile() { if (!state.user)
     return; const { data, error } = await db.from('profiles').select('*').eq('id', state.user.id).maybeSingle(); if (error)
     throw error; state.profile = data; updateHomeProfile(); }
 
-async function loadStaff() { if (!state.user)
+async function loadStaff({ strict = false } = {}) { if (!state.user)
     return; const { data, error } = await db.from('staff_roles').select('role_key').eq('user_id', state.user.id); if (error) {
     console.warn('Staff role lookup', error);
     state.roles = [];
+    if (strict) throw new Error(`تم تسجيل الدخول، لكن تعذّر التحقق من صلاحيات الحساب (staff_roles): ${error.message || 'خطأ في قاعدة البيانات'}`);
 }
 else
     state.roles = (data || []).map(x => x.role_key); }
@@ -72,11 +74,29 @@ else {
 } }
 
 async function loginAdmin(email, password) {
-    const { data, error } = await db.auth.signInWithPassword({ email, password });
-    if (error) throw error;
+    // افصل فشل المصادقة عن فشل تحميل بيانات الحساب حتى تظهر رسالة تشخيصية صحيحة.
+    let data;
+    try {
+        const result = await db.auth.signInWithPassword({ email, password });
+        if (result.error) throw result.error;
+        data = result.data;
+    } catch (error) {
+        console.error('SMART EYE password sign-in failed:', error);
+        const message = error?.message || '';
+        if (error instanceof TypeError || /failed to fetch|network|fetch/i.test(message)) {
+            throw new Error('تعذّر الوصول إلى خدمة تسجيل الدخول في Supabase. لم يصل طلب التحقق إلى الخادم؛ تحقّق من اتصال الشبكة وإمكانية فتح نطاق مشروع Supabase، ثم أعد المحاولة.');
+        }
+        throw new Error(message || 'رفضت خدمة Supabase بيانات الدخول.');
+    }
+
     state.user = data.user;
-    await loadOwnProfile();
-    await loadStaff();
+    try {
+        await loadOwnProfile();
+    } catch (error) {
+        console.error('SMART EYE profile lookup after sign-in failed:', error);
+        throw new Error(`تم تسجيل الدخول بنجاح، لكن تعذّر تحميل الملف الشخصي: ${error.message || 'خطأ غير معروف'}`);
+    }
+    await loadStaff({ strict: true });
     return state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r));
 }
 
@@ -112,7 +132,7 @@ function render() { const raw = decodeURIComponent(location.hash.slice(1)); if (
 } const [key, param] = raw.split('/'); if (!pages[key]) {
     goHome();
     return;
-} setPage(key); const body = $('pageBody'); body.innerHTML = '<div class="loading">جارٍ تحميل المحتوى…</div>'; notify(''); ({ profile: profileModule.renderProfile, questions: learningModule.renderQuestions, challenges: learningModule.renderChallenges, content: learningModule.renderContent, leaders: profileModule.renderLeaders, about: aboutModule.renderAbout, admins: adminModule.renderAdmins, archive: learningModule.renderArchive }[key] || (() => { }))(param).catch(e => { console.error(e); body.innerHTML = empty('تعذّر تحميل البيانات. حاول تحديث الصفحة.'); notify(e.message || 'حدث خطأ غير متوقع.', 'error'); }); }
+} setPage(key); const body = $('pageBody'); body.innerHTML = '<div class="loading">جارٍ تحميل المحتوى…</div>'; notify(''); ({ profile: profileModule.renderProfile, questions: learningModule.renderQuestions, challenges: learningModule.renderChallenges, content: learningModule.renderContent, leaders: profileModule.renderLeaders, about: aboutModule.renderAbout, admins: adminModule.renderAdmins, setup: setupModule.renderSetup, archive: learningModule.renderArchive }[key] || (() => { }))(param).catch(e => { console.error(e); body.innerHTML = empty('تعذّر تحميل البيانات. حاول تحديث الصفحة.'); notify(e.message || 'حدث خطأ غير متوقع.', 'error'); }); }
 
 window.addEventListener('hashchange', render);
 
@@ -121,5 +141,6 @@ const profileModule = createProfileModule(moduleContext);
 const learningModule = createLearningModule(moduleContext);
 const aboutModule = createAboutModule(moduleContext);
 const adminModule = createAdminModule(moduleContext);
+const setupModule = createSetupModule(moduleContext);
 
 boot();
