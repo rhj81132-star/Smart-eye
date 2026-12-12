@@ -35,8 +35,8 @@ export function createProfileModule(ctx) {
             </div>
 
             <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
-              <button type="button" id="createAvatarTrigger" aria-label="إضافة صورة شخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;font-size:27px;cursor:pointer">
-                <span id="createAvatarPreview" class="profile-owl-mark" style="display:block;width:30px;height:34px">${owlIcon}</span>
+              <button type="button" id="createAvatarTrigger" aria-label="إضافة صورة شخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
+                <span id="createAvatarPreview" class="profile-owl-mark">${owlIcon}</span>
               </button>
 
               <button type="button" class="action secondary" id="createAvatarButton">إضافة صورة</button>
@@ -239,7 +239,7 @@ export function createProfileModule(ctx) {
         <div class="avatar">
           ${avatarUrl
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
-            : `<span class="profile-owl-mark" style="display:block;width:38px;height:44px">${owlIcon}</span>`}
+            : `<span class="profile-owl-mark">${owlIcon}</span>`}
         </div>
 
         <div>
@@ -267,10 +267,10 @@ export function createProfileModule(ctx) {
           </div>
 
           <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
-            <button type="button" id="editAvatarTrigger" aria-label="تغيير الصورة الشخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;font-size:27px;cursor:pointer">
+            <button type="button" id="editAvatarTrigger" aria-label="تغيير الصورة الشخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
               ${avatarUrl
                 ? `<img id="editAvatarPreview" src="${esc(avatarUrl)}" alt="الصورة الحالية" style="width:100%;height:100%;object-fit:cover">`
-                : `<span id="editAvatarPreview" class="profile-owl-mark" style="display:block;width:30px;height:34px">${owlIcon}</span>`}
+                : `<span id="editAvatarPreview" class="profile-owl-mark">${owlIcon}</span>`}
             </button>
 
             <button type="button" class="action secondary" id="editAvatarButton">تغيير الصورة</button>
@@ -385,10 +385,13 @@ export function createProfileModule(ctx) {
       };
 
       const editAvatarInput = $('profileAvatar');
+
       const openEditAvatarPicker = () => editAvatarInput.click();
 
       $('editAvatarTrigger').onclick = openEditAvatarPicker;
       $('editAvatarButton').onclick = openEditAvatarPicker;
+
+      let editAvatarPreviewUrl = null;
 
       editAvatarInput.onchange = () => {
         const file = editAvatarInput.files?.[0];
@@ -404,16 +407,21 @@ export function createProfileModule(ctx) {
           return;
         }
 
-        const previewUrl = URL.createObjectURL(file);
+        if (editAvatarPreviewUrl) {
+          URL.revokeObjectURL(editAvatarPreviewUrl);
+        }
+
+        editAvatarPreviewUrl = URL.createObjectURL(file);
+
         const currentPreview = $('editAvatarPreview');
 
         if (currentPreview.tagName === 'IMG') {
-          currentPreview.src = previewUrl;
+          currentPreview.src = editAvatarPreviewUrl;
         } else {
           const img = document.createElement('img');
           img.id = 'editAvatarPreview';
           img.alt = 'معاينة الصورة الشخصية';
-          img.src = previewUrl;
+          img.src = editAvatarPreviewUrl;
           img.style.cssText = 'width:100%;height:100%;object-fit:cover';
           currentPreview.replaceWith(img);
         }
@@ -612,4 +620,4 @@ export function createProfileModule(ctx) {
   }
 
   return { renderProfile, renderLeaders };
-}
+} 
