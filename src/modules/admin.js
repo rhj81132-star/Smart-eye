@@ -3,11 +3,41 @@ import { groups, groupNames } from '../data.js';
 import { switchCurrentWeek } from '../services/week-cycle.js';
 
 export function createAdminModule(ctx) {
-  const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel } = ctx;
+  const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel, updateHomeProfile } = ctx;
   const { state } = ctx;
-  const { loginAdmin, logoutAdmin, render } = ctx;
-  let loginMessage = '';
-  let loginError = false;
+  const weekLabel = (value) => {
+    const n = Number(value || 1);
+    const names = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر','الثالث عشر','الرابع عشر','الخامس عشر','السادس عشر','السابع عشر','الثامن عشر','التاسع عشر','العشرون'];
+    return `الأسبوع ${names[n - 1] || n}`;
+  };
+let loginMessage = '';
+let loginError = false;
+
+async function loginAdmin(email, password) {
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    state.user = data.user;
+    const { data: profile, error: profileError } = await db.from('profiles').select('*').eq('id', data.user.id).maybeSingle();
+    if (profileError) throw profileError;
+    state.profile = profile;
+    updateHomeProfile?.();
+    const { data: roles, error: roleError } = await db.from('staff_roles').select('role_key').eq('user_id', data.user.id);
+    if (roleError) throw roleError;
+    state.roles = (roles || []).map(x => x.role_key);
+    return state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r));
+}
+
+async function logoutAdmin() {
+    const { error } = await db.auth.signOut();
+    if (error) throw error;
+    const { data, error: anonError } = await db.auth.signInAnonymously();
+    if (anonError) throw anonError;
+    state.user = data.user;
+    state.roles = [];
+    state.profile = null;
+    updateHomeProfile?.();
+}
+
 async function renderAdmins() {
     const body = $('pageBody');
     if (!state.roles.some(r => ['owner', 'supervisor', 'question_setter'].includes(r))) {
@@ -26,12 +56,12 @@ async function renderAdmins() {
                 if (!allowed) {
                     loginMessage = 'تم تسجيل الدخول، لكن هذا الحساب غير مخوّل للإدارة.';
                     loginError = true;
-                    render();
+                    await renderAdmins();
                     return;
                 }
                 loginMessage = '';
                 loginError = false;
-                render();
+                await renderAdmins();
             } catch (err) {
                 notice.textContent = err.message || 'تعذّر تسجيل الدخول.';
                 notice.className = 'notice error';
@@ -41,15 +71,14 @@ async function renderAdmins() {
         $('adminSwitchAccount')?.addEventListener('click', async () => {
             const button = $('adminSwitchAccount');
             button.disabled = true;
-            try { await logoutAdmin(); loginMessage = ''; loginError = false; render(); }
+            try { await logoutAdmin(); loginMessage = ''; loginError = false; await renderAdmins(); }
             catch (err) { button.disabled = false; const n = $('adminLoginNotice'); n.textContent = err.message; n.className = 'notice error'; }
         });
         return;
     }
     const owner = state.roles.includes('owner'), supervisor = state.roles.includes('supervisor'), setter = state.roles.includes('question_setter');
     const tabs = owner ? ['الرئيسية', 'الاختبارات', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'المتصدرون', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'] : supervisor ? ['المحتويات', 'الاختبارات'] : ['اختبارات المواد'];
-    body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><div class="row"><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span><button class="action secondary" id="adminLogoutButton" type="button">تسجيل الخروج</button></div></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
-    $('adminLogoutButton')?.addEventListener('click', async () => { const b = $('adminLogoutButton'); b.disabled = true; try { await logoutAdmin(); render(); } catch (e) { b.disabled = false; adminError(e); } });
+    body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
     body.querySelectorAll('[data-admin-tab]').forEach((b, i) => b.onclick = () => { body.querySelectorAll('[data-admin-tab]').forEach(x => x.classList.remove('active')); b.classList.add('active'); runAdminTab(tabs[i]).catch(adminError); });
     if (owner) {
         body.querySelector('[data-admin-tab="0"]').click();
@@ -104,7 +133,7 @@ async function renderAdminContent() {
         throw se;
     if (ie)
         throw ie;
-    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة المحتويات</h3><p class="small muted">إضافة الدروس وتعديلها وترتيبها ونشرها.</p></div><button class="action" id="newContent">إضافة درس</button></div><form id="contentEditor" class="panel soft hidden"><input type="hidden" id="contentId"><div class="field"><label>عنوان الدرس</label><input id="contentTitle" maxlength="180" required></div><div class="field"><label>المادة</label><div id="contentSubjectMark" class="selected-subject-mark">${subjectMark(subjects?.[0]?.id,18)}</div><select id="contentSubject" required>${(subjects || []).map(x => `<option value="${esc(x.id)}">${esc(x.name_ar)}</option>`).join('')}</select></div><div class="field"><label>نبذة اختيارية</label><textarea id="contentSummary" maxlength="1500"></textarea></div><div class="field"><label>صورة الدرس — اختيارية</label><input id="contentImage" type="file" accept="image/png,image/jpeg,image/webp"><p class="small dim">صورة واحدة، بحد أقصى 8MB.</p></div><div class="split"><div class="field"><label>الترتيب</label><input id="contentOrder" type="number" value="0"></div><div class="field"><label>الحالة</label><select id="contentStatus"><option value="draft">مسودة</option><option value="published">منشور</option></select></div></div><div class="page-tools"><button class="action">حفظ الدرس</button><button class="action secondary" type="button" id="previewContent">معاينة</button><button class="action secondary" type="button" id="cancelContent">إلغاء</button></div><div class="notice" id="contentNotice"></div><div id="contentPreview" class="preview-surface hidden"></div></form><div class="stack" id="contentList">${(items || []).length ? (items || []).map(x => `<article class="item-card"><div class="row"><div><h3>${esc(x.title)}</h3><p>${subjectMark(x.subject_id,16)}${esc((subjects || []).find(s => s.id === x.subject_id)?.name_ar || x.subject_id)} · الأسبوع ${x.week_number || 1} · ${x.status === 'published' ? 'منشور' : 'مسودة'} · ترتيب ${x.sort_order}</p></div><div class="page-tools"><button class="action secondary compact" data-content-order="up:${x.id}" aria-label="تقديم الدرس">↑</button><button class="action secondary compact" data-content-order="down:${x.id}" aria-label="تأخير الدرس">↓</button><button class="action secondary" data-edit-content="${x.id}">تعديل</button><button class="action danger" data-delete-content="${x.id}">حذف</button></div></div>${x.image_path ? `<img class="admin-content-thumb" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(x.image_path).data.publicUrl)}" alt="${esc(x.title)}" loading="lazy">` : ''}${x.summary ? `<p style="margin-top:10px">${esc(x.summary)}</p>` : ''}</article>`).join('') : empty('لا توجد دروس مضافة بعد.')}</div>`;
+    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة المحتويات</h3><p class="small muted">إضافة الدروس وتعديلها وترتيبها ونشرها.</p></div><button class="action" id="newContent">إضافة درس</button></div><form id="contentEditor" class="panel soft hidden"><input type="hidden" id="contentId"><div class="field"><label>عنوان الدرس</label><input id="contentTitle" maxlength="180" required></div><div class="field"><label>المادة</label><div id="contentSubjectMark" class="selected-subject-mark">${subjectMark(subjects?.[0]?.id,18)}</div><select id="contentSubject" required>${(subjects || []).map(x => `<option value="${esc(x.id)}">${esc(x.name_ar)}</option>`).join('')}</select></div><div class="field"><label>نبذة اختيارية</label><textarea id="contentSummary" maxlength="1500"></textarea></div><div class="field"><label>صورة الدرس — اختيارية</label><input id="contentImage" type="file" accept="image/png,image/jpeg,image/webp"><p class="small dim">صورة واحدة، بحد أقصى 8MB.</p></div><div class="split"><div class="field"><label>الترتيب</label><input id="contentOrder" type="number" value="0"></div><div class="field"><label>الحالة</label><select id="contentStatus"><option value="draft">مسودة</option><option value="published">منشور</option></select></div></div><div class="page-tools"><button class="action">حفظ الدرس</button><button class="action secondary" type="button" id="previewContent">معاينة</button><button class="action secondary" type="button" id="cancelContent">إلغاء</button></div><div class="notice" id="contentNotice"></div><div id="contentPreview" class="preview-surface hidden"></div></form><div class="stack" id="contentList">${(items || []).length ? (items || []).map(x => `<article class="item-card"><div class="row"><div><h3>${esc(x.title)}</h3><p>${subjectMark(x.subject_id,16)}${esc((subjects || []).find(s => s.id === x.subject_id)?.name_ar || x.subject_id)} · ${weekLabel(x.week_number)} · ${x.status === 'published' ? 'منشور' : 'مسودة'} · ترتيب ${x.sort_order}</p></div><div class="page-tools"><button class="action secondary compact" data-content-order="up:${x.id}" aria-label="تقديم الدرس">↑</button><button class="action secondary compact" data-content-order="down:${x.id}" aria-label="تأخير الدرس">↓</button><button class="action secondary" data-edit-content="${x.id}">تعديل</button><button class="action danger" data-delete-content="${x.id}">حذف</button></div></div>${x.image_path ? `<img class="admin-content-thumb" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(x.image_path).data.publicUrl)}" alt="${esc(x.title)}" loading="lazy">` : ''}${x.summary ? `<p style="margin-top:10px">${esc(x.summary)}</p>` : ''}</article>`).join('') : empty('لا توجد دروس مضافة بعد.')}</div>`;
     const form = $('contentEditor');
     $('newContent').onclick = () => { form.classList.remove('hidden'); form.reset(); $('contentId').value = ''; $('contentStatus').value = 'draft'; const m=$('contentSubjectMark'); if(m) m.innerHTML=subjectMark($('contentSubject').value,18); };
     $('contentSubject').onchange = () => { const m=$('contentSubjectMark'); if(m) m.innerHTML=subjectMark($('contentSubject').value,18); };
@@ -142,7 +171,7 @@ async function renderAdminChallenges() {
     host.innerHTML = '<div class="loading">جارٍ تحميل التحديات…</div>';
     const [{data:items,error},{data:attachments,error:attachmentError}] = await Promise.all([db.from('challenges').select('*').order('week_number',{ascending:false}).order('created_at',{ascending:false}),db.from('challenge_attachments').select('*').order('challenge_id').order('sort_order')]);
     if (error) throw error; if (attachmentError) throw attachmentError;
-    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة التحديات</h3><p class="small muted">تجهيز التحدي ونشره ومراجعة المشاركات وإعلان النتائج.</p></div><button class="action" id="newChallenge">تحدٍ جديد</button></div><form id="challengeEditor" class="panel soft hidden"><input type="hidden" id="challengeId"><div class="field"><label>عنوان التحدي</label><input id="challengeTitle" maxlength="180" required></div><div class="field"><label>الوصف</label><textarea id="challengeDesc"></textarea></div><div class="split"><div class="field"><label>أقصى نقاط</label><input id="challengeMax" type="number" min="1" step="0.5" required></div><div class="field"><label>المدة بالدقائق</label><input id="challengeDuration" type="number" min="1" required></div></div><div class="field"><label>موعد إغلاق المشاركات عند النشر</label><input id="challengeClose" type="datetime-local"></div><div class="page-tools"><button class="action">حفظ التحدي</button><button class="action secondary" type="button" id="previewChallenge">معاينة</button><button class="action secondary" type="button" id="cancelChallenge">إلغاء</button></div><div class="notice" id="challengeEditNotice"></div><div id="challengePreview" class="preview-surface hidden"></div></form><div class="stack" id="challengeList">${(items || []).length ? (items || []).map(c => `<article class="item-card"><div class="row"><div><h3>${esc(c.title)}</h3><p>الأسبوع ${c.week_number || 1} · ${c.status === 'draft' ? 'مسودة' : c.status === 'published' ? 'منشور' : 'مغلق'} · الحد الأقصى ${formatPoints(c.max_points)} · ${c.duration_minutes} دقيقة</p></div><div class="page-tools"><button class="action secondary" data-edit-challenge="${c.id}">تعديل</button><button class="action secondary" data-attach-challenge="${c.id}">إضافة ملحق نصي</button><button class="action secondary" data-attach-image="${c.id}">إرفاق صورة</button><button class="action secondary" data-review-challenge="${c.id}">المشاركات والتقييم</button>${c.status === 'draft' ? `<button class="action" data-publish-challenge="${c.id}">نشر</button>` : ''}<button class="action danger" data-delete-challenge="${c.id}">حذف</button></div></div>${(attachments||[]).filter(a=>a.challenge_id===c.id).length?`<div class="challenge-attachments-list"><span class="eyebrow">الملاحق</span>${(attachments||[]).filter(a=>a.challenge_id===c.id).map(a=>`<div class="attachment-admin-row"><span>${a.attachment_type==='image'?'صورة':'نص'} · ${a.attachment_type==='image'?esc(a.alt_text||'مرفق بصري'):esc((a.text_content||'').slice(0,60))}</span><div><button class="action secondary compact" data-attachment-order="up:${a.id}">↑</button><button class="action secondary compact" data-attachment-order="down:${a.id}">↓</button><button class="action secondary compact" data-edit-attachment="${a.id}">تعديل</button><button class="action danger compact" data-delete-attachment="${a.id}">حذف</button></div></div>`).join('')}</div>`:''}</article>`).join('') : empty('لا توجد تحديات بعد.')}</div>`;
+    host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة التحديات</h3><p class="small muted">تجهيز التحدي ونشره ومراجعة المشاركات وإعلان النتائج.</p></div><button class="action" id="newChallenge">تحدٍ جديد</button></div><form id="challengeEditor" class="panel soft hidden"><input type="hidden" id="challengeId"><div class="field"><label>عنوان التحدي</label><input id="challengeTitle" maxlength="180" required></div><div class="field"><label>الوصف</label><textarea id="challengeDesc"></textarea></div><div class="split"><div class="field"><label>أقصى نقاط</label><input id="challengeMax" type="number" min="1" step="0.5" required></div><div class="field"><label>المدة بالدقائق</label><input id="challengeDuration" type="number" min="1" required></div></div><div class="field"><label>موعد إغلاق المشاركات عند النشر</label><input id="challengeClose" type="datetime-local"></div><div class="page-tools"><button class="action">حفظ التحدي</button><button class="action secondary" type="button" id="previewChallenge">معاينة</button><button class="action secondary" type="button" id="cancelChallenge">إلغاء</button></div><div class="notice" id="challengeEditNotice"></div><div id="challengePreview" class="preview-surface hidden"></div></form><div class="stack" id="challengeList">${(items || []).length ? (items || []).map(c => `<article class="item-card"><div class="row"><div><h3>${esc(c.title)}</h3><p>${weekLabel(c.week_number)} · ${c.status === 'draft' ? 'مسودة' : c.status === 'published' ? 'منشور' : 'مغلق'} · الحد الأقصى ${formatPoints(c.max_points)} · ${c.duration_minutes} دقيقة</p></div><div class="page-tools"><button class="action secondary" data-edit-challenge="${c.id}">تعديل</button><button class="action secondary" data-attach-challenge="${c.id}">إضافة ملحق نصي</button><button class="action secondary" data-attach-image="${c.id}">إرفاق صورة</button><button class="action secondary" data-review-challenge="${c.id}">المشاركات والتقييم</button>${c.status === 'draft' ? `<button class="action" data-publish-challenge="${c.id}">نشر</button>` : ''}<button class="action danger" data-delete-challenge="${c.id}">حذف</button></div></div>${(attachments||[]).filter(a=>a.challenge_id===c.id).length?`<div class="challenge-attachments-list"><span class="eyebrow">الملاحق</span>${(attachments||[]).filter(a=>a.challenge_id===c.id).map(a=>`<div class="attachment-admin-row"><span>${a.attachment_type==='image'?'صورة':'نص'} · ${a.attachment_type==='image'?esc(a.alt_text||'مرفق بصري'):esc((a.text_content||'').slice(0,60))}</span><div><button class="action secondary compact" data-attachment-order="up:${a.id}">↑</button><button class="action secondary compact" data-attachment-order="down:${a.id}">↓</button><button class="action secondary compact" data-edit-attachment="${a.id}">تعديل</button><button class="action danger compact" data-delete-attachment="${a.id}">حذف</button></div></div>`).join('')}</div>`:''}</article>`).join('') : empty('لا توجد تحديات بعد.')}</div>`;
     const form = $('challengeEditor');
     $('newChallenge').onclick = () => { form.classList.remove('hidden'); form.reset(); $('challengeId').value = ''; };
     $('cancelChallenge').onclick = () => form.classList.add('hidden');
@@ -331,7 +360,7 @@ async function renderAdminExams() {
         exam = e;
         const groupButtons = groups.map(x => `<button class="tab ${x.key === groupKey ? 'active' : ''}" data-exam-group="${x.key}">${esc(x.name)}</button>`).join('');
         const subjectOptions = gSubjects.filter(s => !setter || owner || assigned.includes(s.id)).map(s => `<option value="${s.id}" ${s.id === subjectId ? 'selected' : ''}>${esc(s.name_ar)} — ${s.max_points} درجات</option>`).join('');
-        host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة الاختبارات</h3><p class="small muted">الأسبوع ${week} · تحرير الأسئلة والإجابات والشروحات ومعاينة التجهيز.</p></div><span class="pill">${owner ? 'المالكة' : setter ? 'مُعدّ أسئلة المادة' : 'مشرف'}</span></div>
+        host.innerHTML = `<div class="row"><div><h3 class="panel-title">إدارة الاختبارات</h3><p class="small muted">${weekLabel(week)} · تحرير الأسئلة والإجابات والشروحات ومعاينة التجهيز.</p></div><span class="pill">${owner ? 'المالكة' : setter ? 'مُعدّ أسئلة المادة' : 'مشرف'}</span></div>
    <div class="tabs">${groupButtons}</div>
    <div class="panel soft"><div class="row"><div><div class="eyebrow">${esc(g.name)}</div><h3 class="panel-title" style="margin:6px 0">${e ? esc(e.title) : 'لم يُنشأ اختبار هذه المجموعة بعد'}</h3><p class="small muted">${e ? `${statusLabel(e)} · ${e.duration_minutes ? `${e.duration_minutes} دقيقة` : 'المدة لم تُحدد بعد'}` : 'يمكن تجهيز الاختبار الآن دون حسم مدة الاختبار.'}</p></div><span class="pill">${e ? statusLabel(e) : 'مسودة غير منشأة'}</span></div>
    ${owner && !e ? `<button class="action" id="createExamShell">إنشاء مسودة الاختبار</button><p class="small dim">سيُنشأ كمسودة بلا مدة؛ تحديد المدة سيكون عند اعتماد سياسة النشر.</p>` : ''}
@@ -345,9 +374,9 @@ async function renderAdminExams() {
             subj.onchange = async () => { subjectId = subj.value; const mark=$('examSubjectMark'); if(mark) mark.innerHTML=subjectMark(subjectId,18); editId = null; await loadQuestions(); renderQuestionList(); };
         const create = $('createExamShell');
         if (create)
-            create.onclick = async () => { if (!confirm(`إنشاء مسودة ${g.name} للأسبوع ${week}؟`))
+            create.onclick = async () => { if (!confirm(`إنشاء مسودة ${g.name} لـ ${weekLabel(week)}؟`))
                 return; create.disabled = true; try {
-                const { data, error } = await db.from('weekly_exams').insert({ week_number: week, group_key: groupKey, title: `اختبار الأسبوع ${week} — ${g.name}`, duration_minutes: null, status: 'draft' }).select('*').single();
+                const { data, error } = await db.from('weekly_exams').insert({ week_number: week, group_key: groupKey, title: `اختبار ${weekLabel(week)} — ${g.name}`, duration_minutes: null, status: 'draft' }).select('*').single();
                 if (error)
                     throw error;
                 exams.push(data);
@@ -477,16 +506,50 @@ async function renderAdminExams() {
     render();
 }
 
-async function renderAdminLeaders() { const host = $('adminTabBody'); const { data, error } = await db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(100); if (error)
-    throw error; host.innerHTML = panel(`<h3 class="panel-title">المتصدرون</h3>${(data || []).map(x => `<div class="leader-row"><span class="leader-rank ${x.rank_number>0&&x.rank_number<=3?'top':''}">${x.rank_number===1?'Ⅰ':x.rank_number===2?'Ⅱ':x.rank_number===3?'Ⅲ':`#${x.rank_number}`}</span><strong>${esc(x.display_name)}</strong><span class="leader-points">${formatPoints(x.total_points)}</span></div>`).join('') || empty('لا توجد نتائج بعد.')}`); }
+async function renderAdminLeaders() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل لوحة الصدارة…</div>';
+    const [{ data: board, error: be }, { data: directory, error: de }] = await Promise.all([
+        db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(100),
+        db.from('admin_user_directory').select('user_id,bio,avatar_path,account_created_at,honorary_identity,staff_roles').limit(500)
+    ]);
+    if (be) throw be;
+    if (de) throw de;
+    const details = new Map((directory || []).map(x => [x.user_id, x]));
+    const rows = board || [];
+    host.innerHTML = `<section class="panel"><div class="row"><div><h3 class="panel-title">المتصدرون</h3><p class="small muted">الترتيب نفسه الظاهر في لوحة الصدارة العامة؛ هذه الشاشة تضيف معلومات إدارية فقط ولا تنشئ ترتيبًا مستقلًا.</p></div><span class="pill">${rows.length} متصدرًا</span></div>${rows.length ? `<div class="stack">${rows.map((x, i) => { const d = details.get(x.user_id) || {}; const rank = Number(x.rank_number || i + 1); const avatar = d.avatar_path ? db.storage.from('smart-eye-avatars').getPublicUrl(d.avatar_path).data.publicUrl : ''; return `<article class="item-card"><div class="row"><div class="identity"><div class="avatar">${avatar ? `<img src="${esc(avatar)}" alt="">` : '<img src="/owl.svg" alt="" class="avatar-default">'}</div><div><strong>${esc(x.display_name || 'مشارك')}</strong><div class="small muted">${d.honorary_identity ? esc(d.honorary_identity) : 'مشارك'}${d.account_created_at ? ` · انضم ${new Date(d.account_created_at).toLocaleDateString('ar')}` : ''}</div></div></div><div class="page-tools"><span class="leader-rank ${rank > 0 && rank <= 3 ? 'top' : ''}">${rank === 1 ? 'Ⅰ' : rank === 2 ? 'Ⅱ' : rank === 3 ? 'Ⅲ' : `#${rank}`}</span><strong class="leader-points">${formatPoints(x.total_points)}</strong></div></div>${d.bio ? `<p class="small muted" style="margin-top:10px">${esc(d.bio)}</p>` : ''}${d.staff_roles?.length ? `<div class="small dim" style="margin-top:8px">صلاحيات الفريق: ${esc(d.staff_roles.join('، '))}</div>` : ''}</article>`; }).join('')}</div>` : empty('لا توجد نتائج بعد.')}</section>`;
+}
 
 async function renderAdminReports() {
-    const host = $('adminTabBody'); host.innerHTML='<div class="loading">جارٍ إعداد التقارير…</div>';
-    const names=['admin_exam_analytics','admin_question_analytics','admin_challenge_analytics','admin_content_analytics'];
-    const titles=['إحصائيات الاختبارات','تحليل الأسئلة','إحصائيات التحديات','تغطية المحتويات'];
-    const labels={week_number:'الأسبوع',group_key:'المجموعة',exam_title:'الاختبار',exam_id:'معرّف الاختبار',subject_id:'رمز المادة',subject_name:'المادة',name_ar:'المادة',question_count:'عدد الأسئلة',total_questions:'إجمالي الأسئلة',attempt_count:'المحاولات',submitted_count:'المكتملة',average_score:'متوسط النتيجة',correct_rate:'نسبة الإجابة الصحيحة',challenge_title:'التحدي',submission_count:'المشاركات',results_count:'النتائج',content_count:'عدد الدروس',published_count:'المنشور',draft_count:'المسودات'};
-    const results=await Promise.all(names.map(n=>db.from(n).select('*').limit(100))); const error=results.find(r=>r.error)?.error; if(error)throw error;
-    host.innerHTML=results.map((r,i)=>`<section class="panel"><div class="row"><h3 class="panel-title">${titles[i]}</h3><span class="eyebrow">${r.data?.length||0} سجل</span></div>${(r.data||[]).length?`<div class="report-list">${r.data.map(row=>`<article class="report-card">${Object.entries(row).map(([k,v])=>`<div class="report-field"><span>${esc(labels[k]||k.replaceAll('_',' '))}</span><strong>${(k==='subject_name'||k==='name_ar')&&row.subject_id?subjectMark(row.subject_id,15):''}${esc(v===null||v===undefined?'—':typeof v==='object'?JSON.stringify(v):String(v))}</strong></div>`).join('')}</article>`).join('')}</div>`:empty('لا توجد بيانات لهذا التقرير بعد.')}</section>`).join('');
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ إعداد التقارير وتحليل النتائج…</div>';
+    const names = ['admin_exam_analytics', 'admin_question_analytics', 'admin_challenge_analytics', 'admin_content_analytics'];
+    const results = await Promise.all(names.map(n => db.from(n).select('*').limit(500)));
+    const failed = results.find(r => r.error)?.error;
+    if (failed) throw failed;
+    const [examRows, questionRows, challengeRows, contentRows] = results.map(r => r.data || []);
+    const groupNamesLocal = { basic: 'المجموعة الأساسية', literary: 'المجموعة الأدبية', scientific: 'المجموعة العلمية' };
+    const pct = v => v === null || v === undefined ? '—' : `${Number(v).toLocaleString('ar', { maximumFractionDigits: 1 })}%`;
+    const num = v => Number(v || 0).toLocaleString('ar', { maximumFractionDigits: 2 });
+    const metric = (label, value) => `<div class="stat"><b>${value}</b><span>${label}</span></div>`;
+    const examCards = examRows.map(e => `<article class="report-card"><div class="row"><div><h4>${esc(e.title || 'اختبار')}</h4><p class="small muted">${weekLabel(e.week_number)} · ${esc(groupNamesLocal[e.group_key] || e.group_key || '')}</p></div><span class="pill">${esc(e.status || '—')}</span></div><div class="stat-grid">${metric('نسبة الإكمال', pct(e.completion_percentage))}${metric('المحاولات', num(e.attempts_total))}${metric('المكتملة', num(e.attempts_submitted))}${metric('الملغاة', num(e.attempts_abandoned))}${metric('نسبة الإلغاء', pct(e.attempts_total ? 100 * Number(e.attempts_abandoned || 0) / Number(e.attempts_total) : 0))}${metric('متوسط الدرجة', num(e.average_score))}${metric('أعلى درجة', num(e.highest_score))}${metric('أقل درجة', num(e.lowest_score))}</div></article>`).join('');
+    const hardest = [...questionRows].sort((a,b) => Number(b.incorrect_count || 0) - Number(a.incorrect_count || 0)).slice(0, 12);
+    const questionCards = hardest.map((q,i) => `<article class="report-card"><div class="row"><strong>الأكثر تعثرًا · ${i+1}</strong><span class="pill">${pct(q.correctness_percentage)} إجابات صحيحة</span></div><p style="margin:10px 0">${esc(q.question_text || 'سؤال')}</p><div class="small muted">${esc(q.subject_name || q.subject_id || '')} · ${weekLabel(q.week_number)} · إجابات خاطئة: ${num(q.incorrect_count)} · صحيحة: ${num(q.correct_count)}</div></article>`).join('');
+    const subjectTotals = new Map();
+    questionRows.forEach(q => { const key = q.subject_id || q.subject_name || 'غير محدد'; const row = subjectTotals.get(key) || { name: q.subject_name || key, correct: 0, participants: 0 }; row.correct += Number(q.correct_count || 0); row.participants += Number(q.submitted_participants || 0); subjectTotals.set(key,row); });
+    const subjectRanks = [...subjectTotals.values()].map(x => ({...x, rate: x.participants ? 100*x.correct/x.participants : 0})).sort((a,b)=>b.rate-a.rate);
+    const challengeCards = challengeRows.map(c => `<article class="report-card"><div class="row"><strong>${esc(c.title)}</strong><span class="pill">${esc(c.status || '—')}</span></div><div class="stat-grid">${metric('المشاركات',num(c.submissions_count))}${metric('المقيّم',num(c.reviewed_count))}${metric('متوسط النقاط',num(c.average_points_awarded))}${metric('المركز الأول',num(c.first_place_count))}</div></article>`).join('');
+    const contentCards = contentRows.map(c => `<article class="report-card"><div class="row"><strong>${subjectMark(c.subject_id,16)}${esc(c.subject_name || c.subject_id || '')}</strong><span class="small muted">${esc(groupNamesLocal[c.group_key] || c.group_key || '')}</span></div><div class="stat-grid">${metric('إجمالي الدروس',num(c.total_items))}${metric('المنشور',num(c.published_items))}${metric('المسودات',num(c.draft_items))}</div></article>`).join('');
+    const compare = [...examRows].filter(e => Number(e.attempts_submitted || 0) > 0).sort((a,b) => new Date(b.published_at || 0) - new Date(a.published_at || 0)).slice(0,3);
+    const compareCards = compare.map(e => `<article class="report-card"><strong>${esc(e.title)}</strong><p class="small muted">${weekLabel(e.week_number)} · ${esc(groupNamesLocal[e.group_key] || e.group_key || '')}</p><div class="stat-grid">${metric('متوسط الدرجات',num(e.average_score))}${metric('الإكمال',pct(e.completion_percentage))}${metric('أعلى درجة',num(e.highest_score))}</div></article>`).join('');
+    host.innerHTML = `<section class="panel"><div class="row"><div><h3 class="panel-title">التقارير والإحصائيات</h3><p class="small muted">قراءة أداء الاختبارات والأسئلة والتحديات والمحتوى من تقارير قاعدة البيانات.</p></div></div><div class="stat-grid">${metric('الاختبارات في التقرير',num(examRows.length))}${metric('الأسئلة المحللة',num(questionRows.length))}${metric('التحديات',num(challengeRows.length))}${metric('المواد',num(contentRows.length))}</div></section>
+    <section class="panel"><h3 class="panel-title">أداء الاختبارات</h3><p class="small muted">نسبة الإكمال، المحاولات المكتملة والملغاة، ومتوسط الدرجات وأعلاها وأقلها.</p><div class="report-list">${examCards || empty('لا توجد بيانات اختبارات بعد.')}</div></section>
+    <section class="panel"><h3 class="panel-title">مقارنة أحدث ثلاثة اختبارات</h3><p class="small muted">المقارنة تعرض أحدث ثلاثة اختبارات لها محاولات مكتملة، وفق متوسط الدرجات ونسبة الإكمال.</p><div class="report-list">${compareCards || empty('لا تتوفر ثلاثة اختبارات مكتملة للمقارنة بعد.')}</div></section>
+    <section class="panel"><h3 class="panel-title">الأسئلة الأكثر صعوبة</h3><p class="small muted">مرتبة بعدد الإجابات الخاطئة، مع نسبة الإجابات الصحيحة.</p><div class="report-list">${questionCards || empty('لا توجد إجابات كافية لتحليل الأسئلة بعد.')}</div></section>
+    <section class="panel"><h3 class="panel-title">المواد الأعلى أداءً</h3><p class="small muted">مؤشر استدلالي من صحة الإجابات على أسئلة كل مادة، وليس متوسط درجات المادة.</p><div class="report-list">${subjectRanks.map((s,i)=>`<article class="report-card"><div class="row"><strong>${i+1}. ${esc(s.name)}</strong><strong>${pct(s.rate)}</strong></div><div class="small muted">إجابات صحيحة ${num(s.correct)} من إجمالي إجابات الأسئلة ${num(s.participants)}</div></article>`).join('') || empty('لا توجد بيانات مواد بعد.')}</div></section>
+    <section class="panel"><h3 class="panel-title">أداء التحديات</h3><div class="report-list">${challengeCards || empty('لا توجد تحديات بعد.')}</div></section>
+    <section class="panel"><h3 class="panel-title">تغطية المحتوى</h3><div class="report-list">${contentCards || empty('لا توجد محتويات بعد.')}</div></section>
+    <section class="panel soft"><h3 class="panel-title">مؤشرات تحتاج استكمالًا في طبقة البيانات</h3><p class="small muted" style="line-height:2">متوسط زمن الحل وتوزيع الدرجات يحتاجان عرضًا تحليليًا إضافيًا في SQL؛ لا تسمح سياسات الجداول الحالية بقراءة محاولات جميع المستخدمين مباشرة من المتصفح. كما أن متوسط درجات كل مادة يحتاج تجميعًا مخصصًا من إجابات الأسئلة ودرجاتها القصوى. لم أضع أرقامًا تقديرية بدل البيانات الفعلية.</p></section>`;
 }
 
 async function renderAdminAudit() { const host = $('adminTabBody'); const { data, error } = await db.from('audit_logs').select('*').order('occurred_at', { ascending: false }).limit(100); if (error)
@@ -505,7 +568,7 @@ async function renderSiteSettings() {
         throw se;
     const label = setting?.setting_value ? (typeof setting.setting_value === 'string' ? setting.setting_value : String(setting.setting_value).replace(/^"|"$/g, '')) : state.pointsLabel;
     const current = weeks.find(w => w.status === 'current');
-    host.innerHTML = `<div class="panel soft"><div class="eyebrow">الهوية العامة</div><h3 class="panel-title" style="margin-top:8px">اسم وحدة النقاط</h3><p class="small muted">اسم واحد ينعكس على أرصدة النقاط في كامل الواجهة.</p><form id="pointsLabelForm"><div class="field"><label>اسم النقطة</label><input id="pointsLabelInput" maxlength="24" required value="${esc(label)}" placeholder="مثال: إيلو"></div><div class="small dim">معاينة: 20 ${esc(label)}</div><button class="action">حفظ الاسم</button><div id="pointsLabelNotice" class="notice"></div></form></div><div class="panel soft"><div class="eyebrow">الدورة الأسبوعية</div><h3 class="panel-title" style="margin-top:8px">إدارة الأسابيع</h3><p class="small muted">الأسبوع الحالي: ${current?.week_number ?? 'لم يُحدد'}. تغيير الأسبوع لا ينشر الاختبارات تلقائيًا.</p><form id="weekForm"><div class="field"><label>رقم الأسبوع الجديد</label><input id="newWeekNumber" type="number" min="1" required value="${current ? (current.week_number + 1) : 1}"></div><button class="action">اعتماد أسبوع حالي جديد</button><div class="notice" id="weekNotice"></div></form><div class="stack" style="margin-top:18px">${weeks.map(w => `<div class="row small"><span>الأسبوع ${w.week_number}</span><span class="pill">${w.status === 'current' ? 'حالي' : 'مؤرشف'}</span></div>`).join('') || empty('لم تُنشأ أسابيع بعد.')}</div></div>`;
+    host.innerHTML = `<div class="panel soft"><div class="eyebrow">الهوية العامة</div><h3 class="panel-title" style="margin-top:8px">اسم وحدة النقاط</h3><p class="small muted">اسم واحد ينعكس على أرصدة النقاط في كامل الواجهة.</p><form id="pointsLabelForm"><div class="field"><label>اسم النقطة</label><input id="pointsLabelInput" maxlength="24" required value="${esc(label)}" placeholder="مثال: إيلو"></div><div class="small dim">معاينة: 20 ${esc(label)}</div><button class="action">حفظ الاسم</button><div id="pointsLabelNotice" class="notice"></div></form></div><div class="panel soft"><div class="eyebrow">الدورة الأسبوعية</div><h3 class="panel-title" style="margin-top:8px">إدارة الأسابيع</h3><p class="small muted">الأسبوع الحالي: ${current ? weekLabel(current.week_number) : 'لم يُحدد'}. تغيير الأسبوع لا ينشر الاختبارات تلقائيًا.</p><form id="weekForm"><div class="field"><label>رقم الأسبوع الجديد</label><input id="newWeekNumber" type="number" min="1" required value="${current ? (current.week_number + 1) : 1}"></div><button class="action">اعتماد أسبوع حالي جديد</button><div class="notice" id="weekNotice"></div></form><div class="stack" style="margin-top:18px">${weeks.map(w => `<div class="row small"><span>${weekLabel(w.week_number)}</span></div>`).join('') || empty('لم تُنشأ أسابيع بعد.')}</div></div>`;
     $('pointsLabelForm').onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try {
         const v = $('pointsLabelInput').value.trim();
         if (!v)
@@ -530,8 +593,8 @@ async function renderSiteSettings() {
             throw new Error('هذا الأسبوع موجود بالفعل.');
         await switchCurrentWeek(db, { nextWeekNumber: n, currentWeek: current, userId: state.user.id });
         state.currentWeek = n;
-        $('weekLabel').textContent = `الأسبوع ${n}`;
-        for (const [id,label] of [['contentGateTitle','محتويات'],['questionsGateTitle','أسئلة'],['challengesGateTitle','تحديات']]) { const el=$(id); if(el) el.textContent=`${label} الأسبوع ${n}`; }
+        $('weekLabel').textContent = weekLabel(n);
+        for (const [id,label] of [['contentGateTitle','محتويات'],['questionsGateTitle','أسئلة'],['challengesGateTitle','تحديات']]) { const el=$(id); if(el) el.textContent=`${label} ${weekLabel(n)}`; }
         await renderSiteSettings();
         notify('تم اعتماد الأسبوع الجديد.', 'success');
     }
@@ -545,4 +608,5 @@ async function renderSiteSettings() {
 }
 
   return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminExams, renderAdminLeaders, renderAdminReports, renderAdminAudit, renderSiteSettings };
-        }
+}
+ 
