@@ -1,4 +1,4 @@
-/** Inline SMART EYE owl mark. Kept as SVG markup so the site never depends on an image upload. */
+/** SMART EYE — Owl SVG Icon */
 export const owlIcon = `
 <svg class="owl-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
   <path class="owl-body" d="M13.8 28.4 10.5 9.8c7.5 2.1 13.2 5.3 18 10.1 4.7-4.2 10.1-7 18.8-8.8l-2.1 18.2c5.3 5.1 7.6 11.4 6.2 18.2C49.7 59 41.7 65 31.8 65c-10.2 0-18.4-6.4-20.1-17.3-1.1-7.2-.1-13.6 2.1-19.3Z"/>
