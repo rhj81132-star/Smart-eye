@@ -1,4 +1,5 @@
 import { db } from '../supabase.js';
+import { owlIcon } from '../owl-icon.js';
 
 export function createProfileModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, updateHomeProfile, subjectMark } = ctx;
@@ -35,7 +36,7 @@ export function createProfileModule(ctx) {
 
             <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
               <button type="button" id="createAvatarTrigger" aria-label="إضافة صورة شخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;font-size:27px;cursor:pointer">
-                <span id="createAvatarPreview">🦉</span>
+                <span id="createAvatarPreview" class="profile-owl-mark" style="display:block;width:30px;height:34px">${owlIcon}</span>
               </button>
 
               <button type="button" class="action secondary" id="createAvatarButton">إضافة صورة</button>
@@ -73,7 +74,7 @@ export function createProfileModule(ctx) {
           createAvatarPreviewUrl = null;
 
           if (!file) {
-            createAvatarPreview.textContent = '🦉';
+            createAvatarPreview.innerHTML = owlIcon;
             return;
           }
 
@@ -82,7 +83,7 @@ export function createProfileModule(ctx) {
             !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
           ) {
             createAvatarInput.value = '';
-            createAvatarPreview.textContent = '🦉';
+            createAvatarPreview.innerHTML = owlIcon;
             notify('الصورة يجب أن تكون PNG أو JPG أو WebP وألا يتجاوز حجمها 3MB.', 'error');
             return;
           }
@@ -238,14 +239,14 @@ export function createProfileModule(ctx) {
         <div class="avatar">
           ${avatarUrl
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
-            : `<img src="/owl.svg" alt="" class="avatar-default">`}
+            : `<span class="profile-owl-mark" style="display:block;width:38px;height:44px">${owlIcon}</span>`}
         </div>
 
         <div>
           <h2>${esc(p.display_name)}</h2>
           <p>
             <span class="rank">#${rank}</span>
-            ${hon
+            ${honor
               ? ` <span class="honorary-star" aria-label="هوية شرفية">✦</span> ${esc(honor)}`
               : ''}
           </p>
@@ -269,7 +270,7 @@ export function createProfileModule(ctx) {
             <button type="button" id="editAvatarTrigger" aria-label="تغيير الصورة الشخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;font-size:27px;cursor:pointer">
               ${avatarUrl
                 ? `<img id="editAvatarPreview" src="${esc(avatarUrl)}" alt="الصورة الحالية" style="width:100%;height:100%;object-fit:cover">`
-                : `<span id="editAvatarPreview">🦉</span>`}
+                : `<span id="editAvatarPreview" class="profile-owl-mark" style="display:block;width:30px;height:34px">${owlIcon}</span>`}
             </button>
 
             <button type="button" class="action secondary" id="editAvatarButton">تغيير الصورة</button>
@@ -384,13 +385,10 @@ export function createProfileModule(ctx) {
       };
 
       const editAvatarInput = $('profileAvatar');
-
       const openEditAvatarPicker = () => editAvatarInput.click();
 
       $('editAvatarTrigger').onclick = openEditAvatarPicker;
       $('editAvatarButton').onclick = openEditAvatarPicker;
-
-      let editAvatarPreviewUrl = null;
 
       editAvatarInput.onchange = () => {
         const file = editAvatarInput.files?.[0];
@@ -406,21 +404,16 @@ export function createProfileModule(ctx) {
           return;
         }
 
-        if (editAvatarPreviewUrl) {
-          URL.revokeObjectURL(editAvatarPreviewUrl);
-        }
-
-        editAvatarPreviewUrl = URL.createObjectURL(file);
-
+        const previewUrl = URL.createObjectURL(file);
         const currentPreview = $('editAvatarPreview');
 
         if (currentPreview.tagName === 'IMG') {
-          currentPreview.src = editAvatarPreviewUrl;
+          currentPreview.src = previewUrl;
         } else {
           const img = document.createElement('img');
           img.id = 'editAvatarPreview';
           img.alt = 'معاينة الصورة الشخصية';
-          img.src = editAvatarPreviewUrl;
+          img.src = previewUrl;
           img.style.cssText = 'width:100%;height:100%;object-fit:cover';
           currentPreview.replaceWith(img);
         }
