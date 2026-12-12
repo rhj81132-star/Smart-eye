@@ -1,4 +1,3 @@
-
 /** Inline SMART EYE owl mark. Kept as SVG markup so the site never depends on an image upload. */
 export const owlIcon = `
 <svg class="owl-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 72" aria-hidden="true" focusable="false">
