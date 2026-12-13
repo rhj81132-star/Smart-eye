@@ -176,7 +176,11 @@ export function createProfileModule(ctx) {
       db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'),
       own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null })
     ]);
-    if (profileComments.error) throw profileComments.error;
+    // غياب جدول الرسائل لا يمنع فتح الملف الشخصي؛ تظهر الرسائل فارغة ويظل الملف متاحًا.
+    if (profileComments.error) {
+      console.warn('تعذّر تحميل استفسارات الملف الشخصي:', profileComments.error);
+      profileComments.data = [];
+    }
 
     const rank = lb.data?.rank_number || 0;
     const noteUpdatedAt = notes.data?.updated_at ? new Date(notes.data.updated_at).getTime() : 0;
@@ -250,31 +254,31 @@ export function createProfileModule(ctx) {
     body.innerHTML = `
       ${profileCard}
       ${own ? panel(`
-        <div class="profile-note-tools">
-          <strong>${note ? 'ملاحظتك الشخصية' : 'إضافة ملاحظة قصيرة'}</strong>
+        <div class="profile-action-head">
+          <div><strong>ملاحظتك الشخصية</strong>${note ? `<p class="profile-note-current">${esc(note)}</p>` : '<span class="small muted">مساحة قصيرة لملاحظة خاصة بك.</span>'}</div>
           <button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل' : 'إضافة'}</button>
         </div>
-        ${note ? `<p class="profile-note-current">${esc(note)}</p>` : ''}
-        <form id="profileNoteForm" class="${note ? 'hidden' : ''}" style="margin-top:9px">
-          <div class="field profile-compact-field">
-            <textarea id="profileNoteText" maxlength="60" rows="1" placeholder="ملاحظة قصيرة…">${esc(note)}</textarea>
-          </div>
+        <form id="profileNoteForm" class="hidden profile-fold-form">
+          <div class="field profile-compact-field"><textarea id="profileNoteText" maxlength="60" rows="1" placeholder="ملاحظة قصيرة…">${esc(note)}</textarea></div>
           <div class="page-tools profile-compact-tools">
-            <button class="action compact" type="submit">${note ? 'حفظ' : 'نشر'}</button>
+            <button class="action compact" type="submit">${note ? 'حفظ' : 'إضافة الملاحظة'}</button>
             ${note ? '<button class="action secondary compact" id="deleteProfileNote" type="button">حذف</button>' : ''}
           </div>
           <div class="notice" id="profileNoteNotice" aria-live="polite"></div>
         </form>
-      `, 'soft') : ''}
+      `, 'soft profile-action-panel') : ''}
       ${own ? panel(`
-        <div class="profile-note-tools"><strong>رسالة إلى الإدارة</strong><span class="small muted">الردود تظهر لك وحدك.</span></div>
-        <form id="profileCommentForm" class="profile-comment-form">
-          <div class="field profile-compact-field"><textarea name="comment" rows="2" maxlength="3000" required placeholder="اكتب رسالتك أو استفسارك…"></textarea></div>
+        <div class="profile-action-head">
+          <div><strong>طرح سؤال أو استفسار</strong><span class="small muted">تصل إجابتك هنا بشكل خاص.</span></div>
+          <button class="action secondary compact" id="toggleProfileComment" type="button">طرح سؤال</button>
+        </div>
+        <form id="profileCommentForm" class="profile-comment-form hidden profile-fold-form">
+          <div class="field profile-compact-field"><textarea name="comment" rows="2" maxlength="3000" required placeholder="اكتب سؤالك أو استفسارك…"></textarea></div>
           <div class="page-tools profile-compact-tools"><button class="action compact" type="submit">إرسال</button></div>
           <div class="notice" data-comment-notice aria-live="polite"></div>
         </form>
-        ${(profileComments.data || []).length ? `<div class="profile-comment-list">${profileComments.data.map(c => `<article class="profile-comment-item"><p>${esc(c.comment_text || '')}</p><span class="small dim">${c.created_at ? new Date(c.created_at).toLocaleString('ar') : ''}</span>${c.admin_reply ? `<div class="profile-admin-reply"><strong>رد الإدارة</strong><p>${esc(c.admin_reply)}</p><span class="small dim">${c.replied_at ? new Date(c.replied_at).toLocaleString('ar') : ''}</span></div>` : `<div class="small dim">بانتظار رد الإدارة.</div>`}</article>`).join('')}</div>` : '<p class="small muted">لا توجد رسائل سابقة.</p>'}
-      `, 'soft') : ''}
+        ${(profileComments.data || []).length ? `<div class="profile-comment-list">${profileComments.data.map(c => `<article class="profile-comment-item"><p>${esc(c.comment_text || '')}</p><span class="small dim">${c.created_at ? new Date(c.created_at).toLocaleString('ar') : ''}</span>${c.admin_reply ? `<div class="profile-admin-reply"><strong>رد الإدارة</strong><p>${esc(c.admin_reply)}</p><span class="small dim">${c.replied_at ? new Date(c.replied_at).toLocaleString('ar') : ''}</span></div>` : `<div class="small dim">بانتظار الرد.</div>`}</article>`).join('')}</div>` : '<p class="small muted profile-no-comments">لا توجد استفسارات سابقة.</p>'}
+      `, 'soft profile-action-panel') : ''}
       ${own && shareRows.length ? panel(`
         <div class="row">
           <h3 class="panel-title">خصوصية الإنجازات</h3>
@@ -331,7 +335,16 @@ export function createProfileModule(ctx) {
           button.disabled = false;
         }
       };
-      $('toggleProfileNote').onclick = () => $('profileNoteForm').classList.toggle('hidden');
+      $('toggleProfileNote').onclick = () => {
+        const form = $('profileNoteForm');
+        form.classList.toggle('hidden');
+        $('toggleProfileNote').textContent = form.classList.contains('hidden') ? (note ? 'تعديل' : 'إضافة') : 'إغلاق';
+      };
+      $('toggleProfileComment').onclick = () => {
+        const form = $('profileCommentForm');
+        form.classList.toggle('hidden');
+        $('toggleProfileComment').textContent = form.classList.contains('hidden') ? 'طرح سؤال' : 'إغلاق';
+      };
       $('profileNoteForm').onsubmit = async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
@@ -515,4 +528,3 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
- 
