@@ -7,7 +7,7 @@ import { createLearningModule } from './modules/learning.js';
 import { createAboutModule } from './modules/about.js';
 import { createAdminModule } from './modules/admin.js';
 import { createSetupModule } from './modules/setup.js';
-// SMART EYE
+
 const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
 const ADMIN_ROLES = new Set(['owner', 'supervisor', 'question_setter']);
 
@@ -133,6 +133,14 @@ function startSiteUpdateChecker() {
     });
 }
 
+window.addEventListener('smart-eye-week-updated', event => {
+    const week = Number(event.detail?.week_number);
+    if (!Number.isInteger(week) || week < 1) return;
+    state.currentWeek = week;
+    const label = $('weekLabel');
+    if (label) label.textContent = formatWeekLabel(week);
+});
+
 async function boot() {
     try {
         let { data: { session }, error } = await db.auth.getSession();
@@ -225,6 +233,12 @@ async function loadStaff({ strict = false } = {}) {
     updateHomeAdminGate();
 }
 
+function formatWeekLabel(value) {
+    const names = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر','الثالث عشر','الرابع عشر','الخامس عشر','السادس عشر','السابع عشر','الثامن عشر','التاسع عشر','العشرون','الحادي والعشرون','الثاني والعشرون','الثالث والعشرون','الرابع والعشرون','الخامس والعشرون','السادس والعشرون','السابع والعشرون','الثامن والعشرون','التاسع والعشرون','الثلاثون'];
+    const n = Number(value);
+    return Number.isInteger(n) && n > 0 && names[n - 1] ? `الأسبوع ${names[n - 1]}` : 'الأسبوع غير المحدد';
+}
+
 async function loadCurrentWeek() {
     // لا ننتظر مهام الإغلاق المجدولة قبل قراءة الأسبوع المنشور؛
     // هذه المهام لا ينبغي أن تؤخر ظهور بيانات الصفحة الرئيسية.
@@ -233,43 +247,15 @@ async function loadCurrentWeek() {
         db.rpc('smart_eye_close_expired_challenge_sessions')
     ]).catch(error => console.warn('Expire scheduled work', error));
 
-    let current = null;
-    const cycle = await db.from('site_week_cycle').select('current_week_number').eq('id',1).maybeSingle();
-    if (!cycle.error) current = cycle.data?.current_week_number || null;
+    const { data: cycle, error: cycleError } = await db.from('site_week_cycle')
+        .select('current_week_number').eq('id', 1).maybeSingle();
+    if (cycleError) throw cycleError;
 
-    const publicWeek = current ? { data: null, error: null } : await db.from('site_public_week')
-        .select('week_number')
-        .maybeSingle();
-
-    if (!publicWeek.error) {
-        current = publicWeek.data?.week_number || null;
-    }
-
-    if (!current) {
-        const { data, error } = await db.from('weekly_exams')
-            .select('week_number')
-            .in('status', ['published', 'closed'])
-            .order('week_number', { ascending: false })
-            .limit(1);
-
-        if (error) throw error;
-        current = data?.[0]?.week_number || null;
-    }
-
-    if (!current) {
-        const archive = await db.from('site_public_weeks')
-            .select('week_number')
-            .order('week_number', { ascending: false })
-            .limit(1);
-
-        if (archive.error) throw archive.error;
-        current = archive.data?.[0]?.week_number || null;
-    }
+    // دورة الإدارة هي المرجع الوحيد للأسبوع الظاهر؛ لا نختار أحدث اختبار تلقائيًا.
+    const current = Number(cycle?.current_week_number || 1);
 
     state.currentWeek = current;
-    const weekText = state.currentWeek
-        ? `الأسبوع ${state.currentWeek}`
-        : 'الأسبوع الأول';
+    const weekText = formatWeekLabel(current);
 
     const weekLabel = $('weekLabel');
     if (weekLabel) weekLabel.textContent = weekText;
@@ -503,4 +489,3 @@ const setupModule = createSetupModule(moduleContext);
 
 startSiteUpdateChecker();
 boot();
- 
