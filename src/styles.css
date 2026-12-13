@@ -127,79 +127,20 @@ body:before{opacity:.19;background-size:100% 100%;}
 .profile-action-panel .profile-comment-item{padding:9px 10px}
 @media(max-width:560px){.profile-action-panel{padding:12px}.profile-action-head{gap:8px}.profile-action-head .action.compact{width:auto;flex:0 0 auto}}
 
+/* Immediate exam result */
+.exam-result-page{max-width:900px;margin:0 auto}.exam-result-hero{position:relative;overflow:hidden;text-align:center;padding:36px 18px 32px;margin:12px 0 22px;border:1px solid rgba(199,173,135,.35);background:radial-gradient(ellipse at 50% 0,rgba(199,173,135,.14),transparent 65%),linear-gradient(145deg,rgba(52,27,31,.88),rgba(20,7,12,.9));}.result-ornament{font-size:28px;color:var(--gold);margin:13px 0 2px}.exam-result-hero h2{font-size:clamp(24px,5vw,36px);font-weight:400;margin:0}.exam-result-hero p{color:var(--muted);margin:9px 0 14px}.exam-result-score{display:block;color:#E8D2AC;font:300 clamp(42px,9vw,66px) Manrope,sans-serif;line-height:1.2}.exam-result-hero>span:last-child{font-size:12px;color:var(--muted)}.result-question{border-bottom:1px solid var(--line);padding:18px 0}.result-question:last-child{border:0}.result-your-answer,.result-correct-answer,.result-explanation{font-size:13px;line-height:1.9;margin:9px 0}.result-your-answer{color:#D3A5A7}.result-correct-answer{color:#B9C8AD}.result-explanation{padding:10px 13px;border-inline-start:2px solid var(--gold);background:rgba(199,173,135,.06);color:var(--muted)}.result-share-option{display:flex;align-items:flex-start;gap:11px;padding:14px 0;border-bottom:1px solid var(--line);cursor:pointer}.result-share-option input{margin-top:5px;accent-color:var(--gold)}.result-share-option strong,.result-share-option small{display:block}.result-share-option strong{font-weight:400}.result-share-option small{font-size:11px;color:var(--muted);margin-top:4px}
 
-/* صفحة وراء هذا العمل: مقدمة الشعار والقائمون في صندوق واحد */
-.about-combined-panel{padding:26px 28px}
-.about-intro-row{display:flex;align-items:center;justify-content:space-between;gap:28px;min-height:76px}
-.about-intro-text{flex:1;margin:0;line-height:2.05;font-size:14px}
-.about-brand{direction:ltr;display:inline-flex;align-items:center;justify-content:flex-start;gap:12px;flex:0 0 auto;white-space:nowrap}
-.about-brand .owl{width:43px;height:49px;flex-basis:43px;margin:0}
-.about-brand .wordmark{font-size:17px}
-.about-people-title{font-size:13px;margin:23px 0 5px;padding-top:17px;border-top:1px solid rgba(199,173,135,.14);color:#CDBB9B}
-@media(max-width:560px){.about-combined-panel{padding:20px 17px}.about-intro-row{gap:14px}.about-intro-text{font-size:12px;line-height:1.9}.about-brand{gap:7px}.about-brand .wordmark{font-size:13px;letter-spacing:.12em}.about-brand .owl{width:34px;height:40px;flex-basis:34px}.about-people-title{margin-top:19px}}
-
-/* صفحة وراء هذا العمل: مقدمة وهوية وقائمة القائمين في مساحة واحدة */
-.about-panel{padding:clamp(22px,4vw,34px);}
-.about-intro-row{display:flex;align-items:center;gap:clamp(18px,3vw,30px);}
-.about-intro-row .about-brand{flex:0 0 auto;margin:0;gap:10px;}
-.about-intro-row .wordmark{font-size:clamp(14px,2vw,17px);}
-.about-intro-row .owl{width:48px;height:54px;flex-basis:48px;margin:0;}
-.about-intro-text{margin:0;max-width:590px;font-size:15px;line-height:2.05;}
-.about-people{margin-top:26px;padding-top:19px;border-top:1px solid rgba(199,173,135,.15);}
-.about-people .panel-title{margin:0 0 10px;font-size:14px;color:#CDBB9B;}
-.about-people-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;}
-.about-person{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px;border-bottom:1px solid rgba(199,173,135,.10);transition:color .2s,border-color .2s;}
-.about-person strong{font-weight:400;}
-.about-person .small{margin-inline-start:auto;}
-.about-person-arrow{color:#A58D6D;font:14px Manrope,sans-serif;opacity:.75;}
-.about-person:hover{color:#F0E7DA;border-color:rgba(199,173,135,.32);}
-.about-person:hover .about-person-arrow{opacity:1;color:#D2B88F;}
-.about-empty{margin:4px 0 0;}
-@media(max-width:600px){
-  .about-intro-row{align-items:flex-start;gap:15px;}
-  .about-intro-row .about-brand{flex-direction:column;align-items:center;gap:5px;}
-  .about-intro-row .wordmark{font-size:11px;letter-spacing:.12em;padding:0;}
-  .about-intro-row .owl{width:42px;height:47px;flex-basis:47px;}
-  .about-intro-text{font-size:13px;line-height:1.95;}
-  .about-people-list{grid-template-columns:1fr;}
-}
-
-
-/* صفحة وراء هذا العمل — صندوق موحّد ومحتوى متوازن */
-.about-panel{padding:clamp(22px,4vw,34px)}
-.about-intro-row{display:flex;align-items:center;gap:clamp(18px,3vw,30px)}
-.about-intro-row .about-brand{flex:0 0 auto;margin:0;gap:10px}
-.about-intro-row .wordmark{font-size:clamp(14px,2vw,17px)}
-.about-intro-row .owl{width:48px;height:54px;flex-basis:48px;margin:0}
-.about-intro-copy{min-width:0;max-width:650px}
-.about-intro-text{margin:0;font-size:15px;line-height:2.05}
-.about-intro-detail{margin:7px 0 0;line-height:1.9}
-.about-people{margin-top:26px;padding-top:19px;border-top:1px solid rgba(199,173,135,.15)}
-.about-people .about-people-title{margin:0 0 10px;font-size:14px;color:#CDBB9B}
-.about-people-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px}
-.about-person{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px;border-bottom:1px solid rgba(199,173,135,.10);transition:color .2s,border-color .2s}
-.about-person strong{font-weight:400}.about-person .small{margin-inline-start:auto}
-.about-person-arrow{color:#A58D6D;font:14px Manrope,sans-serif;opacity:.75}
-.about-person:hover{color:#F0E7DA;border-color:rgba(199,173,135,.32)}
-.about-person:hover .about-person-arrow{opacity:1;color:#D2B88F}
-.about-empty{margin:4px 0 0;line-height:1.9}
-@media(max-width:600px){.about-intro-row{align-items:flex-start;gap:15px}.about-intro-row .about-brand{flex-direction:column;align-items:center;gap:5px}.about-intro-row .wordmark{font-size:11px;letter-spacing:.12em;padding:0}.about-intro-row .owl{width:42px;height:47px;flex-basis:47px}.about-intro-text{font-size:13px;line-height:1.95}.about-people-list{grid-template-columns:1fr}}
-
-/* تقرير الإدارة: قراءة تحليلية وتوصيات قابلة للتنفيذ */
-.report-insight-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}
-.report-insight{padding:15px;border:1px solid rgba(199,173,135,.13);border-radius:13px;background:rgba(255,255,255,.018)}
-.report-insight strong{display:block;margin:7px 0;font:500 22px Manrope,Beiruti,sans-serif;color:#E8D8BD}
-.report-insight p{margin:0;line-height:1.8}
-.report-recommendation{display:flex;align-items:flex-start;gap:12px}
-.report-recommendation p{margin:0;line-height:1.9}
-.report-index{display:grid;place-items:center;flex:0 0 25px;width:25px;height:25px;border-radius:50%;border:1px solid rgba(199,173,135,.25);color:#D2B88F;font:12px Manrope,sans-serif}
-@media(max-width:600px){.report-insight-grid{grid-template-columns:1fr;gap:8px}.report-insight{padding:12px}}
-.about-people {
-  border-top: 0 !important;
-  padding-top: 0 !important;
-}
-
-.about-people-title {
-  border-top: 0 !important;
-  padding-top: 0 !important;
-}
+/* Result-page sharing controls: separate, explicit choice per subject. */
+.result-sharing-panel{border-color:rgba(199,173,135,.28)}
+.result-share-subjects{display:grid;gap:14px;margin-top:18px}
+.result-share-subject{padding:15px;border:1px solid var(--line);border-radius:14px;background:rgba(199,173,135,.035)}
+.result-share-subject>.row{align-items:center;gap:12px}
+.result-share-subject>.row strong{font-weight:500}
+.result-share-subject>.small{line-height:1.85;margin:9px 0 2px}
+.result-share-subject .result-share-option:last-child{border-bottom:0;padding-bottom:2px}
+.achievement{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.achievement>div{min-width:0}
+.achievement [data-review-attempt]{margin-top:9px}
+.achievement [data-remove-exam-achievement]{margin:9px 0 0 7px}
+@media(max-width:520px){.result-share-subject{padding:12px}.achievement{align-items:flex-start;flex-wrap:wrap}.achievement .score{margin-inline-start:auto}}
+.achievement-exam{cursor:pointer;transition:background .18s ease}.achievement-exam:hover{background:rgba(199,173,135,.045)}.achievement-exam:focus-visible{outline:2px solid var(--gold);outline-offset:3px;border-radius:8px}
