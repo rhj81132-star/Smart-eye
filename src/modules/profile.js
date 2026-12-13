@@ -165,7 +165,7 @@ export function createProfileModule(ctx) {
       return;
     }
 
-    const [hon, notes, ach, lb, shares, subjects, staffRoles, subjectAssignments, profileComments] = await Promise.all([
+    const [hon, notes, ach, lb, shares, subjects, profileComments] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
       db.from('profile_notes').select('note_text,updated_at').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
@@ -174,8 +174,6 @@ export function createProfileModule(ctx) {
         ? db.from('exam_achievement_shares').select('attempt_id,subject_id,show_on_profile,show_on_leaderboard').order('subject_id')
         : Promise.resolve({ data: [], error: null }),
       db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'),
-      db.from('staff_roles').select('*').eq('user_id', id),
-      db.from('subject_question_setters').select('subject_id').eq('user_id', id),
       own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null })
     ]);
     if (profileComments.error) throw profileComments.error;
@@ -192,24 +190,9 @@ export function createProfileModule(ctx) {
     const achievements = ach.data || [];
     const shareRows = shares.data || [];
     const subjectRows = subjects.data || [];
-    const assignedSubjectIds = (subjectAssignments.data || []).map(row => row.subject_id);
-    const roleLabels = {
-      owner: 'المالك',
-      supervisor: 'المشرف',
-      question_setter: 'مسؤول المادة'
-    };
-    const staffIdentityLabels = (staffRoles.data || []).map(row => {
-      const customLabel = row.identity_label || row.display_label || row.label;
-      const roleLabel = customLabel || roleLabels[row.role_key] || row.role_key;
-      if (row.role_key !== 'question_setter') return roleLabel;
-      const assignedNames = assignedSubjectIds
-        .map(subjectId => subjectRows.find(subject => subject.id === subjectId)?.name_ar)
-        .filter(Boolean);
-      return assignedNames.length
-        ? `${roleLabel}: ${assignedNames.join('، ')}`
-        : roleLabel;
-    }).filter(Boolean);
-    const identities = [hon.data?.label, ...staffIdentityLabels].filter(Boolean);
+    // الملف يعرض الهويات الشرفية التي أضافها المستخدم/الإدارة يدويًا فقط؛
+    // أدوار الصلاحيات (مثل مسؤول المادة) ليست هويات شخصية ولا تُعرض هنا.
+    const identities = [hon.data?.label].filter(Boolean);
     const avatarUrl = p.avatar_path
       ? db.storage.from(AVATAR_BUCKET).getPublicUrl(p.avatar_path).data.publicUrl
       : null;
