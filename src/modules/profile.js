@@ -165,7 +165,7 @@ export function createProfileModule(ctx) {
       return;
     }
 
-    const [hon, notes, ach, lb, shares, subjects] = await Promise.all([
+    const [hon, notes, ach, lb, shares, subjects, staffRoles, subjectAssignments] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
       db.from('profile_notes').select('note_text').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
@@ -173,9 +173,9 @@ export function createProfileModule(ctx) {
       own
         ? db.from('exam_achievement_shares').select('attempt_id,subject_id,show_on_profile,show_on_leaderboard').order('subject_id')
         : Promise.resolve({ data: [], error: null }),
-      own
-        ? db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order')
-        : Promise.resolve({ data: [], error: null })
+      db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'),
+      db.from('staff_roles').select('*').eq('user_id', id),
+      db.from('subject_question_setters').select('subject_id').eq('user_id', id)
     ]);
 
     const rank = lb.data?.rank_number || 0;
@@ -184,6 +184,24 @@ export function createProfileModule(ctx) {
     const achievements = ach.data || [];
     const shareRows = shares.data || [];
     const subjectRows = subjects.data || [];
+    const assignedSubjectIds = (subjectAssignments.data || []).map(row => row.subject_id);
+    const roleLabels = {
+      owner: 'المالك',
+      supervisor: 'المشرف',
+      question_setter: 'مسؤول المادة'
+    };
+    const staffIdentityLabels = (staffRoles.data || []).map(row => {
+      const customLabel = row.identity_label || row.display_label || row.label;
+      const roleLabel = customLabel || roleLabels[row.role_key] || row.role_key;
+      if (row.role_key !== 'question_setter') return roleLabel;
+      const assignedNames = assignedSubjectIds
+        .map(subjectId => subjectRows.find(subject => subject.id === subjectId)?.name_ar)
+        .filter(Boolean);
+      return assignedNames.length
+        ? `${roleLabel}: ${assignedNames.join('، ')}`
+        : roleLabel;
+    }).filter(Boolean);
+    const identities = [hon.data?.label, ...staffIdentityLabels].filter(Boolean);
     const avatarUrl = p.avatar_path
       ? db.storage.from(AVATAR_BUCKET).getPublicUrl(p.avatar_path).data.publicUrl
       : null;
@@ -197,12 +215,18 @@ export function createProfileModule(ctx) {
         </div>
         <div>
           <h2>${esc(p.display_name)}</h2>
-          <p>
-            <span class="rank">#${rank}</span>
-            ${honor ? ` <span class="honorary-star" aria-label="هوية شرفية">✦</span> ${esc(honor)}` : ''}
-          </p>
+          <p><span class="rank">#${rank}</span></p>
         </div>
       </div>
+      ${identities.length ? `
+        <div class="profile-identities" aria-label="هويات الحساب" style="display:flex;flex-wrap:wrap;gap:7px;margin-top:15px">
+          ${identities.map((label, index) => `
+            <span class="pill" style="${index === 0 && honor ? 'border-color:rgba(199,173,135,.38)' : ''}">
+              ${index === 0 && honor ? '<span aria-hidden="true">✦</span>' : ''}${esc(label)}
+            </span>
+          `).join('')}
+        </div>
+      ` : ''}
       <div class="bio-view">${esc(p.bio || 'لم يضف نبذة شخصية بعد.')}</div>
       ${own ? `
         <div class="page-tools">
@@ -482,3 +506,4 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
+ 
