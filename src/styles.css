@@ -88,3 +88,14 @@ body:before{opacity:.19;background-size:100% 100%;}
 
 /* Quiet homepage navigation */
 #adminHomeGate,#adminMenuGate{color:#C7AD87}
+
+/* إدارة مستقلة للأسبوع الحالي وأسبوع التحضير */
+.admin-week-switch{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:20px 0 10px;padding:6px;border:1px solid var(--line);background:rgba(20,7,12,.38);border-radius:9px}
+.admin-week-switch button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:66px;border:1px solid transparent;border-radius:6px;background:transparent;color:#BDAF99;transition:.2s}
+.admin-week-switch button span{font-size:14px}
+.admin-week-switch button small{font-size:11px;color:#94836D}
+.admin-week-switch button.active{border-color:rgba(199,173,135,.42);background:linear-gradient(125deg,rgba(92,68,43,.38),rgba(39,19,22,.5));color:#F0E7DA}
+.admin-week-switch button.active small{color:#C7AD87}
+.admin-week-context{padding:9px 13px;border-right:2px solid var(--gold);background:rgba(92,68,43,.12);color:#BDAF99;font-size:12px}
+.admin-week-context strong{color:#E9DFCE;font-weight:400}
+@media(max-width:600px){.admin-week-switch button{min-height:60px}.admin-week-switch button span{font-size:13px}}
