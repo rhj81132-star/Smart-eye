@@ -11,7 +11,7 @@ import { createSetupModule } from './modules/setup.js';
 
 const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
 
-const state = { user:null, profile:null, roles:[], currentWeek:null, activeSection:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
+const state = { user:null, profile:null, profileLoaded:false, roles:[], currentWeek:null, activeSection:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
 
 let updateCheckInProgress = false;
 let updateAvailable = false;
@@ -113,6 +113,11 @@ async function boot() {
         await loadSiteSettings();
     } catch (e) {
         console.error(e);
+
+        if (!state.profileLoaded) {
+            showProfileLoadError();
+        }
+
         notify('تعذّر الاتصال بالخدمة. تأكد من تفعيل Anonymous Sign-ins في إعدادات Supabase.', 'error');
     }
 
@@ -130,7 +135,19 @@ async function loadOwnProfile() {
     if (error) throw error;
 
     state.profile = data;
+    state.profileLoaded = true;
     updateHomeProfile();
+}
+
+function showProfileLoadError() {
+    const entry = $('profileEntry');
+    if (entry) {
+        entry.classList.remove('profile-loading');
+        entry.setAttribute('aria-busy', 'false');
+    }
+
+    $('profileGateTitle').textContent = 'تعذّر تحميل الملف الشخصي';
+    $('profileGateDesc').textContent = 'تحقق من الاتصال ثم أعد تحميل الصفحة.';
 }
 
 async function loadStaff({ strict = false } = {}) {
@@ -239,6 +256,13 @@ const formatPoints = value =>
     `${Number(value || 0).toLocaleString('en-US')} ${esc(state.pointsLabel)}`;
 
 function updateHomeProfile() {
+    const entry = $('profileEntry');
+
+    if (entry) {
+        entry.classList.remove('profile-loading');
+        entry.setAttribute('aria-busy', 'false');
+    }
+
     if (state.profile) {
         $('profileGateTitle').textContent = state.profile.display_name;
         $('profileGateDesc').textContent = 'ملفك الشخصي وسجلّ إنجازاتك في الساحة.';
@@ -268,6 +292,7 @@ async function loginAdmin(email, password) {
     }
 
     state.user = data.user;
+    state.profileLoaded = false;
 
     try {
         await loadOwnProfile();
@@ -289,6 +314,7 @@ async function logoutAdmin() {
 
     state.user = null;
     state.profile = null;
+    state.profileLoaded = false;
     state.roles = [];
 
     const { data, error: anonError } = await db.auth.signInAnonymously();
@@ -400,3 +426,4 @@ const setupModule = createSetupModule(moduleContext);
 
 startSiteUpdateChecker();
 boot();
+ 
