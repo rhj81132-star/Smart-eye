@@ -10,8 +10,17 @@ export function createProfileModule(ctx) {
     const id = own ? state.user?.id : profileId;
     const body = $('pageBody');
 
-    if (!id) {
-      body.innerHTML = empty('أنشئ حسابك لعرض ملفك الشخصي.');
+    if (!state.user) {
+      body.innerHTML = empty(
+        'لم تكتمل تهيئة الحساب. أعد تحميل الصفحة وحاول مجددًا.'
+      );
+      return;
+    }
+
+    if (own && !state.profileLoaded) {
+      body.innerHTML = empty(
+        'جارٍ التحقق من بيانات حسابك…'
+      );
       return;
     }
 
