@@ -1,4 +1,4 @@
-Import { db } from '../supabase.js';
+import { db } from '../supabase.js';
 import { groups, groupNames } from '../data.js';
 import { switchCurrentWeek } from '../services/week-cycle.js';
 
