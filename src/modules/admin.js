@@ -1,7 +1,7 @@
 import { db } from '../supabase.js';
 import { groups, groupNames } from '../data.js';
 import { switchCurrentWeek } from '../services/week-cycle.js';
-
+// SMART EYE
 export function createAdminModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel, updateHomeProfile, updateHomeAdminGate } = ctx;
   const { state } = ctx;
