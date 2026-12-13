@@ -77,7 +77,7 @@ async function renderAdmins() {
         return;
     }
     const owner = state.roles.includes('owner'), supervisor = state.roles.includes('supervisor'), setter = state.roles.includes('question_setter');
-    const tabs = owner ? ['الرئيسية', 'الاختبارات', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'المتصدرون', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'] : supervisor ? ['المحتويات', 'الاختبارات'] : ['اختبارات المواد'];
+    const tabs = owner ? ['الرئيسية', 'الاختبارات', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'تعليقات الحسابات', 'المتصدرون', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'] : supervisor ? ['المحتويات', 'الاختبارات', 'تعليقات الحسابات'] : ['اختبارات المواد'];
     body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
     body.querySelectorAll('[data-admin-tab]').forEach((b, i) => b.onclick = () => { body.querySelectorAll('[data-admin-tab]').forEach(x => x.classList.remove('active')); b.classList.add('active'); runAdminTab(tabs[i]).catch(adminError); });
     if (owner) {
@@ -104,6 +104,8 @@ async function runAdminTab(tab) {
         return renderAdminUsers(false);
     if (tab === 'الصلاحيات')
         return renderAdminUsers(true);
+    if (tab === 'تعليقات الحسابات')
+        return renderAdminProfileComments();
     if (tab === 'المتصدرون')
         return renderAdminLeaders();
     if (tab === 'التقارير')
@@ -257,7 +259,6 @@ async function renderAdminUsers(permissionMode) {
     if (se)
         throw se;
     host.innerHTML = `<div class="row"><div><h3 class="panel-title">${permissionMode ? 'الصلاحيات والمسؤولون' : 'إدارة المستخدمين'}</h3><p class="small muted">${users.length} حساب · الهوية الشرفية منفصلة عن الصلاحيات.</p></div><input id="userSearch" placeholder="بحث بالاسم…" style="max-width:240px;border:1px solid var(--line);background:var(--panel);padding:10px"></div><div class="stack" id="userDirectory">${users.map(u => userAdminCard(u, subjects, permissionMode)).join('')}</div>`;
-    host.querySelectorAll('[name=staffSubject]').forEach(sel => sel.onchange = () => { const mark=sel.parentElement.querySelector('.selected-subject-mark'); if(mark) mark.innerHTML=sel.value ? subjectMark(sel.value,16) : ''; });
     $('userSearch').oninput = () => { const q = $('userSearch').value.trim().toLowerCase(); host.querySelectorAll('[data-user-card]').forEach(c => c.classList.toggle('hidden', !c.dataset.userName.includes(q))); };
     host.querySelectorAll('[data-honor-save]').forEach(b => b.onclick = async () => { const id = b.dataset.honorSave, card = b.closest('[data-user-card]'), label = card.querySelector('[name=honor]').value.trim(), show = card.querySelector('[name=showHonor]').checked, sort_order=Number(card.querySelector('[name=honorOrder]').value||0); if (label) {
         const { error } = await db.from('user_honorary_roles').upsert({ user_id: id, label, show_on_about: show, sort_order, updated_by: state.user.id }, { onConflict: 'user_id' });
@@ -269,26 +270,87 @@ async function renderAdminUsers(permissionMode) {
         if (error)
             throw error;
     } notify('تم تحديث الهوية الشرفية.', 'success'); });
-    host.querySelectorAll('[data-role-save]').forEach(b => b.onclick = async () => { const id = b.dataset.roleSave; if (id === state.user.id) {
-        notify('لا يمكن تغيير صلاحيات حساب المالكة من هذه الشاشة.', 'error');
-        return;
-    } const card = b.closest('[data-user-card]'), role = card.querySelector('[name=staffRole]').value, subject = card.querySelector('[name=staffSubject]').value; const del = await db.from('staff_roles').delete().eq('user_id', id); if (del.error)
-        throw del.error; if (role) {
-        const ins = await db.from('staff_roles').insert({ user_id: id, role_key: role });
-        if (ins.error)
-            throw ins.error;
-    } const ds = await db.from('subject_question_setters').delete().eq('user_id', id); if (ds.error)
-        throw ds.error; if (role === 'question_setter' && subject) {
-        const ins = await db.from('subject_question_setters').insert({ user_id: id, subject_id: subject });
-        if (ins.error)
-            throw ins.error;
-    } notify('تم تحديث صلاحيات الحساب.', 'success'); await renderAdminUsers(true); });
+    host.querySelectorAll('[data-role-save]').forEach(b => b.onclick = async () => {
+        const id = b.dataset.roleSave;
+        if (id === state.user.id) {
+            notify('لا يمكن تغيير صلاحيات حساب المالكة من هذه الشاشة.', 'error');
+            return;
+        }
+        const card = b.closest('[data-user-card]');
+        const role = card.querySelector('[name=staffRole]').value;
+        const subjectsSelected = [...card.querySelector('[name=staffSubjects]').selectedOptions].map(o => o.value).filter(Boolean);
+        if (role === 'question_setter' && !subjectsSelected.length) {
+            notify('اختاري مادة واحدة على الأقل لمسؤول المواد.', 'error');
+            return;
+        }
+        b.disabled = true;
+        try {
+            const del = await db.from('staff_roles').delete().eq('user_id', id);
+            if (del.error) throw del.error;
+            if (role) {
+                const ins = await db.from('staff_roles').insert({ user_id: id, role_key: role });
+                if (ins.error) throw ins.error;
+            }
+            const ds = await db.from('subject_question_setters').delete().eq('user_id', id);
+            if (ds.error) throw ds.error;
+            if (role === 'question_setter' && subjectsSelected.length) {
+                const rows = subjectsSelected.map(subject_id => ({ user_id: id, subject_id }));
+                const ins = await db.from('subject_question_setters').insert(rows);
+                if (ins.error) throw ins.error;
+            }
+            notify('تم تحديث الصلاحية وإسناد المواد المحددة.', 'success');
+            await renderAdminUsers(true);
+        } catch (err) {
+            b.disabled = false;
+            throw err;
+        }
+    });
     host.querySelectorAll('[data-delete-user]').forEach(b => b.onclick = async () => { if (!confirm('حذف الحساب نهائيًا؟ ستُحذف بياناته ونتائجه ومشاركاته المرتبطة به.'))
         return; const { error } = await db.rpc('owner_delete_member', { p_user_id: b.dataset.deleteUser }); if (error)
         throw error; notify('تم حذف الحساب.', 'success'); await renderAdminUsers(permissionMode); });
 }
 
-function userAdminCard(u, subjects, permissionMode) { const role = (u.staff_roles || []).includes('owner') ? 'owner' : (u.staff_roles || []).includes('supervisor') ? 'supervisor' : (u.staff_roles || []).includes('question_setter') ? 'question_setter' : ''; const sub = (u.assigned_subject_ids || [])[0] || ''; return `<article class="item-card" data-user-card data-user-name="${esc((u.display_name || '').toLowerCase())}"><div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${new Date(u.account_created_at).toLocaleDateString('ar')}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الدور</label><select name="staffRole" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}><option value="">مشارك</option><option value="supervisor" ${role === 'supervisor' ? 'selected' : ''}>مشرف</option><option value="question_setter" ${role === 'question_setter' ? 'selected' : ''}>مُعدّ أسئلة المادة</option><option value="owner" ${role === 'owner' ? 'selected' : ''}>مالكة</option></select></div><div class="field"><label>المادة المسندة</label><div class="selected-subject-mark">${sub ? subjectMark(sub,16) : ''}</div><select name="staffSubject"><option value="">—</option>${subjects.map(s => `<option value="${s.id}" ${sub === s.id ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select></div></div><button class="action" data-role-save="${u.user_id}">حفظ الدور والإسناد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}>حذف الحساب</button>`}</article>`; }
+function userAdminCard(u, subjects, permissionMode) {
+    const role = (u.staff_roles || []).includes('owner') ? 'owner' : (u.staff_roles || []).includes('supervisor') ? 'supervisor' : (u.staff_roles || []).includes('question_setter') ? 'question_setter' : '';
+    const assigned = new Set(u.assigned_subject_ids || []);
+    return `<article class="item-card" data-user-card data-user-name="${esc((u.display_name || '').toLowerCase())}">
+      <div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${u.account_created_at ? new Date(u.account_created_at).toLocaleDateString('ar') : '—'}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>
+      ${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الدور</label><select name="staffRole" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}><option value="">مشارك</option><option value="supervisor" ${role === 'supervisor' ? 'selected' : ''}>مشرف</option><option value="question_setter" ${role === 'question_setter' ? 'selected' : ''}>مسؤول المواد</option><option value="owner" ${role === 'owner' ? 'selected' : ''}>مالكة</option></select></div><div class="field"><label>المواد المسندة — يمكنك اختيار أكثر من مادة</label><select name="staffSubjects" multiple size="${Math.min(Math.max(subjects.length, 3), 7)}" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}>${subjects.map(s => `<option value="${s.id}" ${assigned.has(s.id) ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select><p class="small dim">استخدمي تحديدًا متعددًا لاختيار كل المواد التي يتولاها هذا المسؤول.</p></div></div><button class="action" data-role-save="${u.user_id}" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}>حفظ الدور وإسناد المواد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${u.staff_roles?.includes('owner') ? 'disabled' : ''}>حذف الحساب</button>`}</article>`;
+}
+
+async function renderAdminProfileComments() {
+    const host = $('adminTabBody');
+    host.innerHTML = '<div class="loading">جارٍ تحميل تعليقات الحسابات…</div>';
+    const { data: comments, error } = await db.from('profile_comments').select('*').order('created_at', { ascending: false }).limit(300);
+    if (error) throw error;
+    const userIds = [...new Set((comments || []).map(x => x.user_id).filter(Boolean))];
+    const { data: profiles, error: profileError } = userIds.length
+        ? await db.from('profiles').select('id,display_name').in('id', userIds)
+        : { data: [], error: null };
+    if (profileError) throw profileError;
+    const names = new Map((profiles || []).map(x => [x.id, x.display_name || 'مستخدم']));
+    host.innerHTML = `<section class="panel"><div class="row"><div><h3 class="panel-title">تعليقات الحسابات</h3><p class="small muted">التعليقات التي يرسلها المستخدمون من صفحاتهم الشخصية. الرد يُعرض لصاحب التعليق وحده.</p></div><span class="pill">${comments?.length || 0} تعليق</span></div>
+      ${(comments || []).length ? `<div class="stack">${comments.map(c => `<article class="item-card"><div class="row"><strong>${esc(names.get(c.user_id) || 'مستخدم')}</strong><span class="small dim">${c.created_at ? new Date(c.created_at).toLocaleString('ar') : ''}</span></div><p style="white-space:pre-wrap;line-height:1.9;margin:12px 0">${esc(c.comment_text || '')}</p><form data-profile-comment-reply="${c.id}"><div class="field"><label>الرد الإداري</label><textarea name="reply" rows="3" maxlength="3000" placeholder="اكتبي ردًا يظهر في حساب صاحب التعليق فقط">${esc(c.admin_reply || '')}</textarea></div><div class="row"><span class="small muted">${c.replied_at ? `آخر رد: ${new Date(c.replied_at).toLocaleString('ar')}` : 'لم يُرد عليه بعد'}</span><button class="action">${c.admin_reply ? 'تحديث الرد' : 'إرسال الرد'}</button></div><div class="notice" data-reply-notice></div></form></article>`).join('')}</div>` : empty('لا توجد تعليقات واردة حتى الآن.')}</section>`;
+    host.querySelectorAll('[data-profile-comment-reply]').forEach(form => form.onsubmit = async e => {
+        e.preventDefault();
+        const button = form.querySelector('button');
+        const notice = form.querySelector('[data-reply-notice]');
+        const reply = form.elements.reply.value.trim();
+        if (!reply) { notice.textContent = 'اكتبي الرد قبل الحفظ.'; notice.className = 'notice error'; return; }
+        button.disabled = true;
+        try {
+            const { error } = await db.from('profile_comments').update({ admin_reply: reply, replied_by: state.user.id, replied_at: new Date().toISOString() }).eq('id', form.dataset.profileCommentReply);
+            if (error) throw error;
+            notify('تم حفظ الرد؛ سيظهر لصاحب التعليق في ملفه الشخصي فقط.', 'success');
+            await renderAdminProfileComments();
+        } catch (err) {
+            notice.textContent = err.message || 'تعذر حفظ الرد.';
+            notice.className = 'notice error';
+            button.disabled = false;
+        }
+    });
+}
+
 
 async function renderAdminExams() {
     const host = $('adminTabBody');
@@ -602,5 +664,5 @@ async function renderSiteSettings() {
     } };
 }
 
-  return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminExams, renderAdminLeaders, renderAdminReports, renderAdminAudit, renderSiteSettings };
+  return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminProfileComments, renderAdminExams, renderAdminLeaders, renderAdminReports, renderAdminAudit, renderSiteSettings };
 }
