@@ -167,7 +167,7 @@ export function createProfileModule(ctx) {
 
     const [hon, notes, ach, lb, shares, subjects, staffRoles, subjectAssignments] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
-      db.from('profile_notes').select('note_text').eq('user_id', id).maybeSingle(),
+      db.from('profile_notes').select('note_text,updated_at').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
       db.from('leaderboard').select('rank_number,total_points').eq('user_id', id).maybeSingle(),
       own
@@ -179,7 +179,13 @@ export function createProfileModule(ctx) {
     ]);
 
     const rank = lb.data?.rank_number || 0;
-    const note = notes.data?.note_text || '';
+    const noteUpdatedAt = notes.data?.updated_at ? new Date(notes.data.updated_at).getTime() : 0;
+    const noteIsFresh = noteUpdatedAt > 0 && Date.now() - noteUpdatedAt < 24 * 60 * 60 * 1000;
+    const note = noteIsFresh ? (notes.data?.note_text || '') : '';
+    if (own && notes.data?.note_text && !noteIsFresh) {
+      const expired = await db.from('profile_notes').delete().eq('user_id', state.user.id);
+      if (expired.error) console.warn('Could not clean expired profile note', expired.error);
+    }
     const honor = hon.data?.label || '';
     const achievements = ach.data || [];
     const shareRows = shares.data || [];
@@ -213,7 +219,8 @@ export function createProfileModule(ctx) {
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
             : `<img src="/owl.svg" alt="" class="avatar-default">`}
         </div>
-        <div>
+        ${note ? `<div class="profile-note-cloud" aria-label="ملاحظة الحساب"><p>${esc(note)}</p></div>` : ''}
+        <div class="profile-identity-text">
           <h2>${esc(p.display_name)}</h2>
           <p><span class="rank">#${rank}</span></p>
         </div>
@@ -257,25 +264,18 @@ export function createProfileModule(ctx) {
     `);
 
     body.innerHTML = `
-      ${note ? panel(`
-        <div class="profile-note-cloud">
-          <div class="profile-note-heading"><span class="eyebrow">ملاحظة</span>${own ? '<span class="small muted">تظهر فوق ملفك الشخصي</span>' : ''}</div>
-          <p>${esc(note)}</p>
-        </div>
-      `, 'soft') : ''}
       ${own ? panel(`
         <div class="profile-note-tools">
           <div>
             <strong>${note ? 'ملاحظتك الشخصية' : 'أضف ملاحظة'}</strong>
-            <div class="small muted">${note ? 'يمكنك تحديثها أو حذفها متى شئت.' : 'اكتب شيئًا قصيرًا يظهر كفقاعة فوق حسابك.'}</div>
+            
           </div>
           <button class="action secondary" id="toggleProfileNote" type="button">${note ? 'تعديل الملاحظة' : 'إضافة ملاحظة'}</button>
         </div>
         <form id="profileNoteForm" class="${note ? 'hidden' : ''}" style="margin-top:14px">
           <div class="field">
             <label for="profileNoteText">ملاحظتك</label>
-            <textarea id="profileNoteText" maxlength="180" rows="3" placeholder="اكتب ملاحظة قصيرة…">${esc(note)}</textarea>
-            <div class="small muted">180 حرفًا كحد أقصى.</div>
+            <textarea id="profileNoteText" maxlength="60" rows="1" style="min-height:44px;resize:vertical" placeholder="اكتب ملاحظة قصيرة…">${esc(note)}</textarea>
           </div>
           <div class="page-tools">
             <button class="action" type="submit">${note ? 'حفظ الملاحظة' : 'نشر الملاحظة'}</button>
@@ -329,8 +329,8 @@ export function createProfileModule(ctx) {
         const button = form.querySelector('button[type="submit"]');
         const notice = $('profileNoteNotice');
         const noteText = $('profileNoteText').value.trim();
-        if (noteText.length > 180) {
-          notice.textContent = 'الملاحظة أطول من الحد المسموح.';
+        if (noteText.length > 60) {
+          notice.textContent = 'الملاحظة لا تتجاوز 60 حرفًا.';
           notice.className = 'notice error';
           return;
         }
