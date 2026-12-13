@@ -6,6 +6,17 @@ export function createProfileModule(ctx) {
   const AVATAR_BUCKET = 'smart-eye-avatars';
   const MAX_AVATAR_SIZE = 3 * 1024 * 1024;
   const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+  function miniMedal(kind, size=15) {
+    const shapes = {
+      rosette:'<path d="M12 2.8 14.1 5l3-.1.8 2.9 2.5 1.7-1.2 2.8 1.2 2.8-2.5 1.7-.8 2.9-3-.1-2.1 2.2-2.1-2.2-3 .1-.8-2.9-2.5-1.7 1.2-2.8-1.2-2.8 2.5-1.7.8-2.9 3 .1Z"/><circle cx="12" cy="12" r="3.2"/>',
+      laurel:'<path d="M8 20C3 15 3 8 7 4c3 3 4 7 2 11M16 20c5-5 5-12 1-16-3 3-4 7-2 11M8 20l4-5 4 5"/><path d="M7 8l3 2m-2 4 3 1m6-7-3 2m2 4-3 1"/>',
+      diamond:'<path d="m12 2.8 8 8.2-8 10.2L4 11l8-8.2Z"/><path d="M4 11h16M8 6l4 15 4-15"/>',
+      crown:'<path d="m3 7 4.5 4L12 4l4.5 7L21 7l-2 12H5L3 7Z"/><path d="M6 16h12"/>',
+      star:'<path d="m12 2.5 2.7 6.1 6.6.6-5 4.4 1.5 6.5-5.8-3.4-5.8 3.4 1.5-6.5-5-4.4 6.6-.6L12 2.5Z"/>'
+    };
+    const key = Object.hasOwn(shapes,kind) ? kind : 'laurel';
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" class="engraved-medal" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${shapes[key]}</svg>`;
+  }
 
   function avatarExtension(file) {
     return file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
@@ -192,7 +203,7 @@ export function createProfileModule(ctx) {
     }
     const honor = hon.data?.label || '';
     const achievements = ach.data || [];
-    const challengeMedal = String(challengeMedalSetting.data?.setting_value || '🏅').replace(/^"|"$/g,'');
+    const challengeMedal = miniMedal(String(challengeMedalSetting.data?.setting_value || 'laurel'));
     // الملف يعرض الهويات الشرفية التي أضافها المستخدم/الإدارة يدويًا فقط؛
     // أدوار الصلاحيات (مثل مسؤول المادة) ليست هويات شخصية ولا تُعرض هنا.
     const identities = [hon.data?.label].filter(Boolean);
@@ -251,21 +262,22 @@ export function createProfileModule(ctx) {
     `);
 
     body.innerHTML = `
-      ${note || own ? panel(`
+      ${note ? `<div class="profile-thought-wrap"><div class="profile-thought" id="profileNoteCurrent"><span class="profile-thought-mark" aria-hidden="true">💭</span><p>${esc(note)}</p></div><span class="profile-thought-expiry">تختفي بعد 24 ساعة من نشرها.</span></div>` : ''}
+      ${profileCard}
+      ${own ? panel(`
         <div class="profile-action-head">
-          <div><strong>النوت</strong>${note ? `<p class="profile-note-current" id="profileNoteCurrent">${esc(note)}</p><span class="small muted">تختفي تلقائيًا بعد 24 ساعة من نشرها.</span>` : own ? '<span class="small muted">اكتب نوت تظهر في ملفك لمدة 24 ساعة.</span>' : ''}</div>
-          ${own ? `<button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل' : 'إضافة نوت'}</button>` : ''}
+          <div><strong>💭 نوت الملف الشخصي</strong><span class="small muted">تظهر فوق ملفك لمدة 24 ساعة.</span></div>
+          <button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل النوت' : 'إضافة نوت'}</button>
         </div>
-        ${own ? `<form id="profileNoteForm" class="hidden profile-fold-form">
+        <form id="profileNoteForm" class="hidden profile-fold-form">
           <div class="field profile-compact-field"><textarea id="profileNoteText" rows="3" placeholder="اكتب النوت…">${esc(note)}</textarea></div>
           <div class="page-tools profile-compact-tools">
             <button class="action compact" type="submit">${note ? 'حفظ النوت' : 'نشر النوت'}</button>
             ${note ? '<button class="action secondary compact" id="deleteProfileNote" type="button">حذف</button>' : ''}
           </div>
           <div class="notice" id="profileNoteNotice" aria-live="polite"></div>
-        </form>` : ''}
+        </form>
       `, 'soft profile-action-panel') : ''}
-      ${profileCard}
       ${own ? panel(`
         <div class="profile-action-head">
           <div><strong>طرح سؤال أو استفسار</strong><span class="small muted">تصل إجابتك هنا بشكل خاص.</span></div>
@@ -287,7 +299,7 @@ export function createProfileModule(ctx) {
           ? `${(totalShares.data || []).map(x => `<div class="achievement achievement-exam" role="button" tabindex="0" data-review-attempt="${esc(x.attempt_id)}"><div><strong>${esc(x.exam_attempts?.weekly_exams?.title || 'نتيجة اختبار')}</strong><div class="small dim">الدرجة الكلية · اضغط لعرض إجابات الاختبار</div>${own ? `<button type="button" class="action secondary compact" data-remove-total-achievement="${esc(x.attempt_id)}">حذف من السجل</button>` : ''}</div><span class="score">${Number(x.exam_attempts?.score || 0).toLocaleString('en-US')}</span></div>`).join('')}` + achievements.map(a => `
               <div class="achievement ${a.achievement_type === 'exam' ? 'achievement-exam' : ''}" ${a.achievement_type === 'exam' ? `role="button" tabindex="0" data-review-attempt="${esc(a.source_id)}"` : ''}>
                 <div>
-                  <strong>${a.achievement_type === 'challenge' ? `<span class="challenge-medal-mini">${esc(challengeMedal)}</span> ` : ''}${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
+                  <strong>${a.achievement_type === 'challenge' ? `<span class="challenge-medal-mini">${challengeMedal}</span> ` : ''}${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
                   <div class="small dim">${esc(a.subtitle || '')}${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}</div>
                   ${a.achievement_type === 'exam' ? `<div class="small dim">اضغط لعرض إجابات الاختبار</div>${own ? `<button type="button" class="action secondary compact" data-remove-exam-achievement="${esc(a.source_id)}::${esc(a.subject_id)}">حذف من السجل</button>` : ''}` : ''}
                 </div>
@@ -302,7 +314,7 @@ export function createProfileModule(ctx) {
       const expiresIn = Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - noteUpdatedAt));
       window.setTimeout(async () => {
         const currentNote = $('profileNoteCurrent');
-        if (currentNote) currentNote.remove();
+        if (currentNote) currentNote.closest('.profile-thought-wrap')?.remove();
         if (own) { const { error } = await db.from('profile_notes').delete().eq('user_id', state.user.id).eq('updated_at', notes.data.updated_at); if (error) console.warn('Could not expire profile note', error); }
       }, expiresIn);
     }
@@ -476,7 +488,7 @@ export function createProfileModule(ctx) {
     if (sharedError) throw sharedError;
     if (totalSharedError) throw totalSharedError;
     if (medalError) throw medalError;
-    const medals = new Map((medalSettings || []).map(x => [x.setting_key, String(x.setting_value || '').replace(/^"|"$/g,'')]));
+    const medals = new Map((medalSettings || []).map(x => [x.setting_key, String(x.setting_value || '')]));
     const grouped = new Map();
     (shared || []).forEach(a => {
       if (!grouped.has(a.user_id)) grouped.set(a.user_id, []);
@@ -487,7 +499,7 @@ export function createProfileModule(ctx) {
       <h3 class="panel-title">ترتيب الساحة</h3>
       ${(leaders || []).length ? (leaders || []).map(x => `
         <div class="leader-row">
-          <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">${x.rank_number === 1 ? `<span class="leader-medal-icon">${esc(medals.get('medal_first') || '🥇')}</span>` : x.rank_number === 2 ? `<span class="leader-medal-icon">${esc(medals.get('medal_second') || '🥈')}</span>` : x.rank_number === 3 ? `<span class="leader-medal-icon">${esc(medals.get('medal_third') || '🥉')}</span>` : ''}<span>#${Number(x.rank_number || 0)}</span></span>
+          <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">${x.rank_number === 1 ? `<span class="leader-medal-icon">${miniMedal(medals.get('medal_first') || 'rosette')}</span>` : x.rank_number === 2 ? `<span class="leader-medal-icon">${miniMedal(medals.get('medal_second') || 'diamond')}</span>` : x.rank_number === 3 ? `<span class="leader-medal-icon">${miniMedal(medals.get('medal_third') || 'star')}</span>` : ''}<span>#${Number(x.rank_number || 0)}</span></span>
           <div>
             <button class="leader-name" data-profile="${x.user_id}">${esc(x.display_name)}</button>
             ${(grouped.get(x.user_id) || []).length ? `<div class="leader-achievements">${grouped.get(x.user_id).map(a => `<span>${subjectMark(a.subject_id, 14)} ${esc(a.title)} · ${esc(a.subtitle || '')}</span>`).join('')}</div>` : ''}
@@ -503,4 +515,3 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
- 
