@@ -41,7 +41,7 @@ export function createAboutModule(ctx) {
             </div>
           </a>
           <div class="about-intro-copy">
-            <p class="muted about-intro-text">SMART EYE مساحةٌ معرفية صُمّمت لتجعل التعلّم أكثر تفاعلاً؛ تجمع الأسئلة والتحديات في تجربة واحدة، وتمنح الاجتهاد مساحةً ليظهر أثره.</p>
+            <p class="muted about-intro-text">مساحةٌ معرفية صُمّمت لتجعل التعلّم أكثر تفاعلاً؛ تجمع الأسئلة والتحديات في تجربة واحدة، وتمنح الاجتهاد مساحةً ليظهر أثره.</p>
             <p class="small dim about-intro-detail">من الفكرة إلى تنظيم المحتوى وتجهيز التجربة، يقف خلف هذه المساحة عملٌ متكامل يواصل التطور مع كل أسبوع جديد.</p>
           </div>
         </div>
