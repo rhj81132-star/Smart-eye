@@ -1,6 +1,6 @@
 import { db } from '../supabase.js';
 import { groups, groupNames } from '../data.js';
-
+// SMART EYE
 export function createLearningModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel } = ctx;
   const { state } = ctx;
