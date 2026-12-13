@@ -1,618 +1,467 @@
+import { db } from './supabase.js';
+import { groups, groupNames, pages, subjectMark, subjectLabel } from './data.js';
+import { $, esc, panel, empty } from './ui.js';
+import { switchCurrentWeek } from './services/week-cycle.js';
+import { createProfileModule } from './modules/profile.js';
+import { createLearningModule } from './modules/learning.js';
+import { createAboutModule } from './modules/about.js';
+import { createAdminModule } from './modules/admin.js';
+import { createSetupModule } from './modules/setup.js';
 
-import { db } from '../supabase.js';
+const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
 
-export function createProfileModule(ctx) {
-  const { $, esc, panel, empty, formatPoints, notify, updateHomeProfile, subjectMark } = ctx;
-  const { state } = ctx;
+const state = {
+    user: null,
+    profile: null,
+    profileLoaded: false,
+    roles: [],
+    currentWeek: null,
+    activeSection: null,
+    activeExam: null,
+    activeAttempt: null,
+    activeChallenge: null,
+    pointsLabel: 'نقطة'
+};
 
-  async function renderProfile(profileId) {
-    const own = !profileId || profileId === state.user?.id;
-    const id = own ? state.user?.id : profileId;
-    const body = $('pageBody');
+let updateCheckInProgress = false;
+let updateAvailable = false;
 
-    if (!state.user) {
-      body.innerHTML = empty(
-        'لم تكتمل تهيئة الحساب. أعد تحميل الصفحة وحاول مجددًا.'
-      );
-      return;
+const notify = (msg, type = '') => {
+    const n = $('globalNotice');
+    if (!n) return;
+    n.className = 'wrap notice ' + type;
+    n.textContent = msg || '';
+};
+
+function hasActiveWork() {
+    return Boolean(
+        state.activeExam ||
+        state.activeAttempt ||
+        state.activeChallenge
+    );
+}
+
+function showSiteUpdateNotice() {
+    if (!updateAvailable || hasActiveWork()) return;
+
+    const notice = $('globalNotice');
+    if (!notice) return;
+
+    notice.replaceChildren();
+    notice.className = 'wrap notice';
+
+    const message = document.createElement('span');
+    message.textContent =
+        'توجد نسخة جديدة من SMART EYE. يمكنك تحديث الموقع الآن.';
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'تحديث الموقع';
+    button.addEventListener('click', () => location.reload());
+
+    notice.append(message, button);
+}
+
+async function checkForSiteUpdate() {
+    if (updateCheckInProgress) return;
+    updateCheckInProgress = true;
+
+    try {
+        const response = await fetch(
+            `/build-version.json?check=${Date.now()}`,
+            { cache: 'no-store' }
+        );
+
+        if (!response.ok) return;
+
+        const latest = await response.json();
+        if (latest.version && latest.version !== APP_BUILD_ID) {
+            updateAvailable = true;
+            showSiteUpdateNotice();
+        }
+    } catch (error) {
+        console.warn('Site update check failed:', error);
+    } finally {
+        updateCheckInProgress = false;
+    }
+}
+
+function startSiteUpdateChecker() {
+    setTimeout(checkForSiteUpdate, 15000);
+    setInterval(checkForSiteUpdate, 60000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            checkForSiteUpdate();
+        }
+    });
+}
+
+async function boot() {
+    try {
+        let { data: { session }, error } = await db.auth.getSession();
+        if (error) throw error;
+
+        if (!session) {
+            const { data, error: signInError } = await db.auth.signInAnonymously();
+            if (signInError) throw signInError;
+            session = data.session;
+        }
+
+        if (!session?.user) {
+            throw new Error('لم يتم إنشاء جلسة مستخدم.');
+        }
+
+        state.user = session.user;
+
+        // تحميل الملف الشخصي أولًا حتى لا تظهر بيانات قديمة أو فارغة.
+        await loadOwnProfile();
+        render();
+
+        // بقية بيانات الموقع لا ينبغي أن تؤخر ظهور الملف الشخصي.
+        await Promise.allSettled([
+            loadStaff(),
+            loadCurrentWeek(),
+            loadSiteSettings()
+        ]);
+    } catch (error) {
+        console.error('SMART EYE boot error:', error);
+
+        if (!state.user) {
+            showProfileLoadError();
+        } else {
+            notify(
+                'تم تسجيل الدخول، لكن تعذّر تحميل بعض بيانات الموقع. يمكنك المحاولة مجددًا.',
+                'error'
+            );
+        }
     }
 
-    if (own && !state.profileLoaded) {
-      body.innerHTML = empty(
-        'جارٍ التحقق من بيانات حسابك…'
-      );
-      return;
-    }
+    render();
+}
 
-    let p = own
-      ? state.profile
-      : (await db.from('profiles')
-          .select('id,display_name,bio,avatar_path,created_at')
-          .eq('id', id)
-          .maybeSingle()).data;
+async function loadOwnProfile() {
+    if (!state.user) return;
 
-    if (!p) {
-      if (own) {
-        body.innerHTML = panel(`
-          <div class="eyebrow">YOUR IDENTITY</div>
-          <h3 class="panel-title">أنشئ حسابك الشخصي</h3>
-
-          <form id="createProfileForm">
-            <div class="field">
-              <label>الاسم</label>
-              <input id="createProfileName" maxlength="70" required placeholder="الاسم الذي سيظهر للمشاركين">
-            </div>
-
-            <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
-              <button type="button" id="createAvatarTrigger" aria-label="إضافة صورة شخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
-                <img id="createAvatarPreview" src="/owl.svg" alt="" style="width:100%;height:100%;object-fit:contain">
-              </button>
-
-              <button type="button" class="action secondary" id="createAvatarButton">إضافة صورة</button>
-
-              <input id="createProfileAvatar" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-            </div>
-
-            <div class="field">
-              <label>نبذة</label>
-              <textarea id="createProfileBio" maxlength="500"></textarea>
-            </div>
-
-            <button class="action">إنشاء الحساب</button>
-            <div class="notice" id="createProfileNotice"></div>
-          </form>
-        `);
-
-        const createAvatarInput = $('createProfileAvatar');
-        const createAvatarPreview = $('createAvatarPreview');
-
-        const openCreateAvatarPicker = () => createAvatarInput.click();
-
-        $('createAvatarTrigger').onclick = openCreateAvatarPicker;
-        $('createAvatarButton').onclick = openCreateAvatarPicker;
-
-        let createAvatarPreviewUrl = null;
-
-        createAvatarInput.onchange = () => {
-          const file = createAvatarInput.files?.[0];
-
-          if (createAvatarPreviewUrl) {
-            URL.revokeObjectURL(createAvatarPreviewUrl);
-          }
-
-          createAvatarPreviewUrl = null;
-
-          if (!file) {
-            createAvatarPreview.src = '/owl.svg';
-            return;
-          }
-
-          if (
-            file.size > 3 * 1024 * 1024 ||
-            !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-          ) {
-            createAvatarInput.value = '';
-            createAvatarPreview.src = '/owl.svg';
-            notify('الصورة يجب أن تكون PNG أو JPG أو WebP وألا يتجاوز حجمها 3MB.', 'error');
-            return;
-          }
-
-          createAvatarPreviewUrl = URL.createObjectURL(file);
-          createAvatarPreview.src = createAvatarPreviewUrl;
-          createAvatarPreview.style.objectFit = 'cover';
-        };
-
-        $('createProfileForm').onsubmit = async (e) => {
-          e.preventDefault();
-
-          const b = e.submitter;
-          b.disabled = true;
-
-          let uploadedAvatarPath = null;
-
-          try {
-            const displayName = $('createProfileName').value.trim();
-
-            if (!displayName) {
-              throw new Error('اكتب الاسم الذي سيظهر للمشاركين.');
-            }
-
-            const file = createAvatarInput.files?.[0];
-            let avatar_path = null;
-
-            if (file) {
-              if (file.size > 3 * 1024 * 1024) {
-                throw new Error('حجم الصورة يتجاوز 3MB.');
-              }
-
-              if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-                throw new Error('صيغة الصورة غير مدعومة.');
-              }
-
-              const ext = file.type === 'image/png'
-                ? 'png'
-                : file.type === 'image/webp'
-                  ? 'webp'
-                  : 'jpg';
-
-              uploadedAvatarPath = `${state.user.id}/avatar-${Date.now()}.${ext}`;
-
-              const up = await db.storage
-                .from('smart-eye-avatars')
-                .upload(uploadedAvatarPath, file, {
-                  upsert: false,
-                  contentType: file.type
-                });
-
-              if (up.error) throw up.error;
-
-              avatar_path = uploadedAvatarPath;
-            }
-
-            const { data, error } = await db.from('profiles').insert({
-              id: state.user.id,
-              display_name: displayName,
-              bio: $('createProfileBio').value.trim(),
-              avatar_path
-            }).select().single();
-
-            if (error) throw error;
-
-            state.profile = data;
-            updateHomeProfile();
-            notify('تم إنشاء حسابك الشخصي.', 'success');
-            renderProfile();
-
-          } catch (err) {
-            if (uploadedAvatarPath) {
-              const cleanup = await db.storage
-                .from('smart-eye-avatars')
-                .remove([uploadedAvatarPath]);
-
-              if (cleanup.error) {
-                console.warn('Avatar cleanup after profile creation failure', cleanup.error);
-              }
-            }
-
-            $('createProfileNotice').textContent =
-              err.message || 'تعذّر إنشاء الحساب.';
-
-            $('createProfileNotice').className = 'notice error';
-
-          } finally {
-            b.disabled = false;
-          }
-        };
-
-        return;
-      }
-
-      body.innerHTML = empty('هذا الملف الشخصي غير متاح.');
-      return;
-    }
-
-    const [hon, notes, ach, lb, shares, subjects] = await Promise.all([
-      db.from('user_honorary_roles')
-        .select('label')
-        .eq('user_id', id)
-        .maybeSingle(),
-
-      db.from('profile_notes')
-        .select('note_text')
-        .eq('user_id', id)
-        .maybeSingle(),
-
-      db.from('profile_achievements')
+    state.profileLoaded = false;
+    const { data, error } = await db.from('profiles')
         .select('*')
-        .eq('user_id', id)
-        .order('achieved_at', { ascending: false }),
-
-      db.from('leaderboard')
-        .select('rank_number,total_points')
-        .eq('user_id', id)
-        .maybeSingle(),
-
-      own
-        ? db.from('exam_achievement_shares')
-            .select('attempt_id,subject_id,show_on_profile,show_on_leaderboard')
-            .order('subject_id')
-        : Promise.resolve({ data: [], error: null }),
-
-      own
-        ? db.from('subjects')
-            .select('id,name_ar')
-            .eq('is_active', true)
-            .order('sort_order')
-        : Promise.resolve({ data: [], error: null })
-    ]);
-
-    const rank = lb.data?.rank_number || 0;
-    const note = notes.data?.note_text || '';
-    const honor = hon.data?.label || '';
-    const achievements = ach.data || [];
-    const shareRows = shares.data || [];
-    const subjectRows = subjects.data || [];
-
-    const avatarUrl = p.avatar_path
-      ? db.storage.from('smart-eye-avatars').getPublicUrl(p.avatar_path).data.publicUrl
-      : null;
-
-    const profileCard = panel(`
-      <div class="identity">
-        <div class="avatar">
-          ${avatarUrl
-            ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
-            : `<img src="/owl.svg" alt="" class="avatar-default">`}
-        </div>
-
-        <div>
-          <h2>${esc(p.display_name)}</h2>
-          <p>
-            <span class="rank">#${rank}</span>
-            ${hon
-              ? ` <span class="honorary-star" aria-label="هوية شرفية">✦</span> ${esc(honor)}`
-              : ''}
-          </p>
-        </div>
-      </div>
-
-      <div class="bio-view">${esc(p.bio || 'لم يضف نبذة شخصية بعد.')}</div>
-
-      ${own ? `
-        <div class="page-tools">
-          <button class="action secondary" id="editProfileToggle">تعديل الملف</button>
-        </div>
-
-        <form id="editProfileForm" class="hidden" style="margin-top:22px">
-          <div class="field">
-            <label>الاسم</label>
-            <input id="profileName" maxlength="70" required value="${esc(p.display_name)}">
-          </div>
-
-          <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
-            <button type="button" id="editAvatarTrigger" aria-label="تغيير الصورة الشخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
-              ${avatarUrl
-                ? `<img id="editAvatarPreview" src="${esc(avatarUrl)}" alt="الصورة الحالية" style="width:100%;height:100%;object-fit:cover">`
-                : `<img id="editAvatarPreview" src="/owl.svg" alt="" style="width:100%;height:100%;object-fit:contain">`}
-            </button>
-
-            <button type="button" class="action secondary" id="editAvatarButton">تغيير الصورة</button>
-
-            <input id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-          </div>
-
-          <div class="field">
-            <label>النبذة</label>
-            <textarea id="profileBio" maxlength="500">${esc(p.bio || '')}</textarea>
-          </div>
-
-          <button class="action">حفظ التعديلات</button>
-          <div class="notice" id="profileFormNotice"></div>
-        </form>
-      ` : ''}
-    `);
-
-    body.innerHTML = `
-      ${note
-        ? panel(`
-            <details class="profile-note">
-              <summary>
-                <span class="eyebrow">ملاحظة</span>
-                <span class="small muted">عرض الملاحظة</span>
-              </summary>
-              <p class="muted">${esc(note)}</p>
-            </details>
-          `, 'soft')
-        : ''}
-
-      ${profileCard}
-
-      ${own && shareRows.length
-        ? panel(`
-            <div class="row">
-              <h3 class="panel-title">خصوصية الإنجازات</h3>
-              <span class="eyebrow">تحكم بالظهور</span>
-            </div>
-
-            <p class="small muted">
-              اختاري ما يظهر في ملفك الشخصي وما يمكن عرضه بجانب اسمك في لوحة الصدارة.
-            </p>
-
-            ${shareRows.map(sh => {
-              const sub = subjectRows.find(x => x.id === sh.subject_id);
-
-              return `
-                <div class="share-row">
-                  <div>
-                    ${subjectMark(sh.subject_id, 17)}
-                    <strong>${esc(sub?.name_ar || sh.subject_id)}</strong>
-                  </div>
-
-                  <label class="checkline">
-                    <input
-                      type="checkbox"
-                      data-share-profile="${sh.attempt_id}::${sh.subject_id}"
-                      ${sh.show_on_profile ? 'checked' : ''}
-                    >
-                    الملف
-                  </label>
-
-                  <label class="checkline">
-                    <input
-                      type="checkbox"
-                      data-share-board="${sh.attempt_id}::${sh.subject_id}"
-                      ${sh.show_on_leaderboard ? 'checked' : ''}
-                    >
-                    الصدارة
-                  </label>
-                </div>
-              `;
-            }).join('')}
-          `, 'soft')
-        : ''}
-
-      <section class="panel">
-        <div class="row">
-          <h3 class="panel-title">السِجلّ</h3>
-          <span class="eyebrow">${achievements.length} إنجاز</span>
-        </div>
-
-        ${achievements.length
-          ? achievements.map(a => `
-              <div class="achievement">
-                <div>
-                  <strong>
-                    ${a.subject_id ? subjectMark(a.subject_id, 16) : ''}
-                    ${esc(a.title)}
-                  </strong>
-
-                  <div class="small dim">
-                    ${esc(a.subtitle || '')}
-                    ${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}
-                  </div>
-                </div>
-
-                <span class="score">
-                  ${Number(a.score).toLocaleString('en-US')} /
-                  ${Number(a.max_score).toLocaleString('en-US')}
-                </span>
-              </div>
-            `).join('')
-          : empty('لم يتم مشاركة أي إنجازات')}
-      </section>
-    `;
-
-    if (own) {
-      $('editProfileToggle').onclick = () => {
-        $('editProfileForm').classList.toggle('hidden');
-      };
-
-      const editAvatarInput = $('profileAvatar');
-
-      const openEditAvatarPicker = () => editAvatarInput.click();
-
-      $('editAvatarTrigger').onclick = openEditAvatarPicker;
-      $('editAvatarButton').onclick = openEditAvatarPicker;
-
-      let editAvatarPreviewUrl = null;
-
-      editAvatarInput.onchange = () => {
-        const file = editAvatarInput.files?.[0];
-
-        if (!file) return;
-
-        if (
-          file.size > 3 * 1024 * 1024 ||
-          !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-        ) {
-          editAvatarInput.value = '';
-          notify('تعذّر استخدام الصورة.', 'error');
-          return;
-        }
-
-        if (editAvatarPreviewUrl) {
-          URL.revokeObjectURL(editAvatarPreviewUrl);
-        }
-
-        editAvatarPreviewUrl = URL.createObjectURL(file);
-
-        const currentPreview = $('editAvatarPreview');
-        currentPreview.src = editAvatarPreviewUrl;
-        currentPreview.style.objectFit = 'cover';
-      };
-
-      body.querySelectorAll('[data-share-profile]').forEach(el => {
-        el.onchange = async () => {
-          const [attempt_id, subject_id] = el.dataset.shareProfile.split('::');
-
-          const { error } = await db.from('exam_achievement_shares')
-            .update({
-              show_on_profile: el.checked,
-              updated_at: new Date().toISOString()
-            })
-            .eq('attempt_id', attempt_id)
-            .eq('subject_id', subject_id);
-
-          if (error) {
-            el.checked = !el.checked;
-            notify(error.message, 'error');
-          } else {
-            notify('حُدّثت خصوصية الإنجاز.', 'success');
-          }
-        };
-      });
-
-      body.querySelectorAll('[data-share-board]').forEach(el => {
-        el.onchange = async () => {
-          const [attempt_id, subject_id] = el.dataset.shareBoard.split('::');
-
-          const { error } = await db.from('exam_achievement_shares')
-            .update({
-              show_on_leaderboard: el.checked,
-              updated_at: new Date().toISOString()
-            })
-            .eq('attempt_id', attempt_id)
-            .eq('subject_id', subject_id);
-
-          if (error) {
-            el.checked = !el.checked;
-            notify(error.message, 'error');
-          } else {
-            notify('حُدّثت خصوصية الإنجاز.', 'success');
-          }
-        };
-      });
-
-      $('editProfileForm').onsubmit = async (e) => {
-        e.preventDefault();
-
-        if (!confirm('حفظ تعديلات الملف الشخصي؟')) return;
-
-        const b = e.submitter;
-        b.disabled = true;
-
-        try {
-          let avatar_path = p.avatar_path || null;
-          const file = $('profileAvatar').files?.[0];
-
-          if (file) {
-            if (file.size > 3 * 1024 * 1024) {
-              throw new Error('حجم الصورة يتجاوز 3MB.');
-            }
-
-            if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-              throw new Error('صيغة الصورة غير مدعومة.');
-            }
-
-            const ext = file.type === 'image/png'
-              ? 'png'
-              : file.type === 'image/webp'
-                ? 'webp'
-                : 'jpg';
-
-            const path = `${state.user.id}/avatar-${Date.now()}.${ext}`;
-
-            const up = await db.storage
-              .from('smart-eye-avatars')
-              .upload(path, file, {
-                upsert: true,
-                contentType: file.type
-              });
-
-            if (up.error) throw up.error;
-
-            avatar_path = path;
-          }
-
-          const { data, error } = await db.from('profiles').update({
-            display_name: $('profileName').value.trim(),
-            bio: $('profileBio').value.trim(),
-            avatar_path
-          }).eq('id', state.user.id).select().single();
-
-          if (error) throw error;
-
-          state.profile = data;
-
-          if (file && p.avatar_path && p.avatar_path !== avatar_path) {
-            const removed = await db.storage
-              .from('smart-eye-avatars')
-              .remove([p.avatar_path]);
-
-            if (removed.error) {
-              console.warn('Old avatar cleanup', removed.error);
-            }
-          }
-
-          updateHomeProfile();
-          renderProfile();
-          notify('تم حفظ الملف الشخصي.', 'success');
-
-        } catch (err) {
-          $('profileFormNotice').textContent = err.message;
-
-        } finally {
-          b.disabled = false;
-        }
-      };
-    }
-  }
-
-  async function renderLeaders() {
-    const body = $('pageBody');
-
-    const [{ data: leaders, error }, { data: shared, error: sharedError }] =
-      await Promise.all([
-        db.from('leaderboard')
-          .select('user_id,display_name,total_points,rank_number')
-          .order('total_points', { ascending: false })
-          .limit(500),
-
-        db.from('leaderboard_shared_exam_achievements')
-          .select('user_id,title,subtitle,score,max_score,achieved_at,subject_id')
-          .order('achieved_at', { ascending: false })
-          .limit(1000)
-      ]);
+        .eq('id', state.user.id)
+        .maybeSingle();
 
     if (error) throw error;
-    if (sharedError) throw sharedError;
 
-    const grouped = new Map();
-
-    (shared || []).forEach(a => {
-      if (!grouped.has(a.user_id)) {
-        grouped.set(a.user_id, []);
-      }
-
-      grouped.get(a.user_id).push(a);
-    });
-
-    body.innerHTML = panel(`
-      <h3 class="panel-title">ترتيب الساحة</h3>
-
-      ${(leaders || []).length
-        ? (leaders || []).map(x => `
-            <div class="leader-row">
-              <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">
-                ${x.rank_number === 1
-                  ? 'Ⅰ'
-                  : x.rank_number === 2
-                    ? 'Ⅱ'
-                    : x.rank_number === 3
-                      ? 'Ⅲ'
-                      : `#${x.rank_number}`}
-              </span>
-
-              <div>
-                <button class="leader-name" data-profile="${x.user_id}">
-                  ${esc(x.display_name)}
-                </button>
-
-                ${(grouped.get(x.user_id) || []).length
-                  ? `
-                    <div class="leader-achievements">
-                      ${grouped.get(x.user_id).map(a => `
-                        <span>
-                          ${subjectMark(a.subject_id, 14)}
-                          ${esc(a.title)} · ${esc(a.subtitle || '')}
-                        </span>
-                      `).join('')}
-                    </div>
-                  `
-                  : ''}
-              </div>
-
-              <span class="leader-points">${formatPoints(x.total_points)}</span>
-            </div>
-          `).join('')
-        : empty('لا توجد نتائج منشورة حتى الآن.')}
-    `);
-
-    body.querySelectorAll('[data-profile]').forEach(b => {
-      b.onclick = () => location.hash = 'profile/' + b.dataset.profile;
-    });
-  }
-
-  return { renderProfile, renderLeaders };
+    state.profile = data;
+    state.profileLoaded = true;
+    updateHomeProfile();
 }
-  
+
+function showProfileLoadError() {
+    const entry = $('profileEntry');
+    if (entry) {
+        entry.classList.remove('profile-loading');
+        entry.setAttribute('aria-busy', 'false');
+    }
+
+    const title = $('profileGateTitle');
+    const description = $('profileGateDesc');
+    if (title) title.textContent = 'تعذّر تحميل الملف الشخصي';
+    if (description) description.textContent = 'تحقق من الاتصال ثم أعد تحميل الصفحة.';
+}
+
+async function loadStaff({ strict = false } = {}) {
+    if (!state.user) return;
+
+    const { data, error } = await db.from('staff_roles')
+        .select('role_key')
+        .eq('user_id', state.user.id);
+
+    if (error) {
+        console.warn('Staff role lookup', error);
+        state.roles = [];
+        if (strict) {
+            throw new Error(
+                `تم تسجيل الدخول، لكن تعذّر التحقق من صلاحيات الحساب (staff_roles): ${error.message || 'خطأ في قاعدة البيانات'}`
+            );
+        }
+    } else {
+        state.roles = (data || []).map(row => row.role_key);
+    }
+}
+
+async function loadCurrentWeek() {
+    try {
+        await Promise.all([
+            db.rpc('smart_eye_close_expired_exams'),
+            db.rpc('smart_eye_close_expired_challenge_sessions')
+        ]);
+    } catch (error) {
+        console.warn('Expire scheduled work', error);
+    }
+
+    let current = null;
+
+    const publicWeek = await db.from('site_public_week')
+        .select('week_number')
+        .maybeSingle();
+
+    if (!publicWeek.error) {
+        current = publicWeek.data?.week_number || null;
+    }
+
+    if (!current) {
+        const { data, error } = await db.from('weekly_exams')
+            .select('week_number')
+            .in('status', ['published', 'closed'])
+            .order('week_number', { ascending: false })
+            .limit(1);
+
+        if (error) throw error;
+        current = data?.[0]?.week_number || null;
+    }
+
+    if (!current) {
+        const archive = await db.from('site_public_weeks')
+            .select('week_number')
+            .order('week_number', { ascending: false })
+            .limit(1);
+
+        if (archive.error) throw archive.error;
+        current = archive.data?.[0]?.week_number || null;
+    }
+
+    state.currentWeek = current;
+    const weekText = state.currentWeek
+        ? `الأسبوع ${state.currentWeek}`
+        : 'الأسبوع الأول';
+
+    const weekLabel = $('weekLabel');
+    if (weekLabel) weekLabel.textContent = weekText;
+
+    for (const id of [
+        'contentGateTitle',
+        'questionsGateTitle',
+        'challengesGateTitle'
+    ]) {
+        const element = $(id);
+        if (!element) continue;
+
+        const sectionName = id === 'contentGateTitle'
+            ? 'محتويات'
+            : id === 'questionsGateTitle'
+                ? 'أسئلة'
+                : 'تحديات';
+
+        element.textContent = `${sectionName} ${weekText}`;
+    }
+}
+
+async function loadSiteSettings() {
+    const { data, error } = await db.from('site_public_settings')
+        .select('setting_key,setting_value');
+
+    if (error) throw error;
+
+    const row = (data || []).find(item => item.setting_key === 'points_label');
+    if (row) {
+        const value = typeof row.setting_value === 'string'
+            ? row.setting_value
+            : String(row.setting_value ?? '').replace(/^"|"$/g, '');
+
+        if (value.trim()) state.pointsLabel = value.trim();
+    }
+}
+
+const formatPoints = value =>
+    `${Number(value || 0).toLocaleString('en-US')} ${esc(state.pointsLabel)}`;
+
+function updateHomeProfile() {
+    const entry = $('profileEntry');
+    if (entry) {
+        entry.classList.remove('profile-loading');
+        entry.setAttribute('aria-busy', 'false');
+    }
+
+    const title = $('profileGateTitle');
+    const description = $('profileGateDesc');
+
+    if (state.profile) {
+        if (title) title.textContent = state.profile.display_name || 'ملفك الشخصي';
+        if (description) {
+            description.textContent = 'ملفك الشخصي وسجلّ إنجازاتك في الساحة.';
+        }
+    } else {
+        if (title) title.textContent = 'أنشئ حسابك الشخصي';
+        if (description) {
+            description.textContent = 'مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.';
+        }
+    }
+}
+
+async function loginAdmin(email, password) {
+    let data;
+
+    try {
+        const result = await db.auth.signInWithPassword({ email, password });
+        if (result.error) throw result.error;
+        data = result.data;
+    } catch (error) {
+        console.error('SMART EYE password sign-in failed:', error);
+        const message = error?.message || '';
+
+        if (error instanceof TypeError || /failed to fetch|network|fetch/i.test(message)) {
+            throw new Error(
+                'تعذّر الوصول إلى خدمة تسجيل الدخول في Supabase. لم يصل طلب التحقق إلى الخادم؛ تحقّق من اتصال الشبكة وإمكانية فتح نطاق مشروع Supabase، ثم أعد المحاولة.'
+            );
+        }
+
+        throw new Error(message || 'رفضت خدمة Supabase بيانات الدخول.');
+    }
+
+    state.user = data.user;
+    state.profileLoaded = false;
+
+    try {
+        await loadOwnProfile();
+    } catch (error) {
+        console.error('SMART EYE profile lookup after sign-in failed:', error);
+        throw new Error(
+            `تم تسجيل الدخول بنجاح، لكن تعذّر تحميل الملف الشخصي: ${error.message || 'خطأ غير معروف'}`
+        );
+    }
+
+    await loadStaff({ strict: true });
+    return state.roles.some(role =>
+        ['owner', 'supervisor', 'question_setter'].includes(role)
+    );
+}
+
+async function logoutAdmin() {
+    const { error } = await db.auth.signOut();
+    if (error) throw error;
+
+    state.user = null;
+    state.profile = null;
+    state.profileLoaded = false;
+    state.roles = [];
+
+    const { data, error: anonymousError } = await db.auth.signInAnonymously();
+    if (anonymousError) throw anonymousError;
+
+    state.user = data.user;
+    await loadOwnProfile();
+    await loadStaff();
+}
+
+function setPage(key, titleOverride) {
+    state.activeSection = key;
+    $('home').style.display = 'none';
+    $('page').classList.add('active');
+    $('crumbHome').href = `#${key}`;
+    $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
+    $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
+    $('pageLead').textContent = pages[key]?.[1] || '';
+}
+
+function goHome() {
+    location.hash = '';
+}
+
+$('backHome')?.addEventListener('click', goHome);
+
+const menuToggle = $('menuToggle');
+const homeMenu = $('homeMenu');
+
+menuToggle?.addEventListener('click', () => {
+    if (!homeMenu) return;
+    const open = homeMenu.hidden;
+    homeMenu.hidden = !open;
+    menuToggle.setAttribute('aria-expanded', String(open));
+    menuToggle.setAttribute('aria-label', open ? 'إغلاق القائمة' : 'فتح القائمة');
+});
+
+homeMenu?.querySelectorAll('a').forEach(anchor =>
+    anchor.addEventListener('click', () => {
+        homeMenu.hidden = true;
+        menuToggle?.setAttribute('aria-expanded', 'false');
+    })
+);
+
+$('crumbHome')?.addEventListener('click', event => {
+    event.preventDefault();
+    if (state.activeSection) {
+        location.hash = `#${state.activeSection}`;
+    } else {
+        goHome();
+    }
+});
+
+function render() {
+    const raw = decodeURIComponent(location.hash.slice(1));
+
+    if (!raw) {
+        const home = $('home');
+        const page = $('page');
+        if (home) home.style.display = '';
+        page?.classList.remove('active');
+        notify('');
+        showSiteUpdateNotice();
+        return;
+    }
+
+    const [key, param] = raw.split('/');
+    if (!pages[key]) {
+        goHome();
+        return;
+    }
+
+    setPage(key);
+    const body = $('pageBody');
+    if (body) body.innerHTML = '<div class="loading">جارٍ تحميل المحتوى…</div>';
+    notify('');
+
+    const renderers = {
+        profile: profileModule.renderProfile,
+        questions: learningModule.renderQuestions,
+        challenges: learningModule.renderChallenges,
+        content: learningModule.renderContent,
+        leaders: profileModule.renderLeaders,
+        about: aboutModule.renderAbout,
+        admins: adminModule.renderAdmins,
+        setup: setupModule.renderSetup,
+        archive: learningModule.renderArchive
+    };
+
+    const renderer = renderers[key];
+    if (typeof renderer !== 'function') {
+        if (body) body.innerHTML = empty('هذه الصفحة غير متاحة حاليًا.');
+        return;
+    }
+
+    Promise.resolve()
+        .then(() => renderer(param))
+        .catch(error => {
+            console.error(`SMART EYE render error (${key}):`, error);
+            if (body) body.innerHTML = empty('تعذّر تحميل البيانات. حاول تحديث الصفحة.');
+            notify(error?.message || 'حدث خطأ غير متوقع.', 'error');
+        });
+}
+
+window.addEventListener('hashchange', render);
+
+const moduleContext = {
+    db,
+    $, esc, panel, empty,
+    groups, groupNames, subjectMark, subjectLabel,
+    state, notify, formatPoints, updateHomeProfile,
+    switchCurrentWeek, loginAdmin, logoutAdmin, render
+};
+
+const profileModule = createProfileModule(moduleContext);
+const learningModule = createLearningModule(moduleContext);
+const aboutModule = createAboutModule(moduleContext);
+const adminModule = createAdminModule(moduleContext);
+const setupModule = createSetupModule(moduleContext);
+
+startSiteUpdateChecker();
+boot();
