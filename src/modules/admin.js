@@ -372,7 +372,6 @@ async function renderAdminUsers(permissionMode) {
         return; const { error } = await db.rpc('owner_delete_member', { p_user_id: b.dataset.deleteUser }); if (error)
         throw error; notify('تم حذف الحساب.', 'success'); await renderAdminUsers(permissionMode); });
 }
-
 function userAdminCard(u, subjects, permissionMode) {
     const roles = new Set(u.staff_roles || []);
     const assigned = new Set(u.assigned_subject_ids || []);
@@ -380,8 +379,8 @@ function userAdminCard(u, subjects, permissionMode) {
     return `<article class="item-card" data-user-card data-user-name="${esc((u.display_name || '').toLowerCase())}">
       <div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${u.account_created_at ? new Date(u.account_created_at).toLocaleDateString('ar') : '—'}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>
       ${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الصلاحيات (يمكن الجمع بين أكثر من دور)</label><div class="stack"><label class="checkline"><input type="checkbox" name="staffRole" value="supervisor" ${roles.has('supervisor') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مشرف</label><label class="checkline"><input type="checkbox" name="staffRole" value="question_setter" ${roles.has('question_setter') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مسؤول مواد</label><label class="checkline"><input type="checkbox" name="staffRole" value="owner" ${roles.has('owner') ? 'checked' : ''} disabled> مالكة</label></div></div><div class="field"><label>المواد المسندة — يمكن اختيار أكثر من مادة</label><select name="staffSubjects" multiple size="${Math.min(Math.max(subjects.length, 3), 7)}" ${locked ? 'disabled' : ''}>${subjects.map(s => `<option value="${s.id}" ${assigned.has(s.id) ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select><p class="small dim">تُطبّق صلاحية مسؤول المواد على المواد المحددة فقط، في الاختبارات والمحتويات.</p></div></div><button class="action" data-role-save="${u.user_id}" ${locked ? 'disabled' : ''}>حفظ الصلاحيات والمواد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${locked ? 'disabled' : ''}>حذف الحساب</button>`}</article>`;
-                      }
-  
+}
+
 async function renderAdminProfileComments() {
     const host = $('adminTabBody');
     host.innerHTML = '<div class="loading">جارٍ تحميل تعليقات الحسابات…</div>';
@@ -760,4 +759,4 @@ async function renderSiteSettings() {
 
 
   return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminProfileComments, renderAdminExams, renderAdminLeaders, renderAdminStatistics, renderPublishingSettings, renderAdminReports, renderAdminAudit, renderAdminArchive, renderSiteSettings };
-          }
+}
