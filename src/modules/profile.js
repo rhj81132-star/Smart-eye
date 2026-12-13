@@ -1,5 +1,5 @@
 import { db } from '../supabase.js';
-
+// SMART EYE
 export function createProfileModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, updateHomeProfile, subjectMark } = ctx;
   const { state } = ctx;
