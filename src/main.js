@@ -9,6 +9,7 @@ import { createAdminModule } from './modules/admin.js';
 import { createSetupModule } from './modules/setup.js';
 
 const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
+const ADMIN_ROLES = new Set(['owner', 'supervisor', 'question_setter']);
 
 const state = {
     user: null,
@@ -32,6 +33,76 @@ const notify = (msg, type = '') => {
     n.className = 'wrap notice ' + type;
     n.textContent = msg || '';
 };
+
+function hasAdminAccess() {
+    return state.roles.some(role => ADMIN_ROLES.has(role));
+}
+
+function updateHomeAdminGate() {
+    const footer = $('home')?.querySelector('.footer');
+    const menu = $('homeMenu');
+    if (!footer || !menu) return;
+
+    let footerLink = $('adminHomeGate');
+    let menuLink = $('adminMenuGate');
+    const allowed = hasAdminAccess();
+
+    if (!footerLink) {
+        footerLink = document.createElement('a');
+        footerLink.id = 'adminHomeGate';
+        footerLink.className = 'action secondary compact admin-home-gate';
+        footerLink.href = '#admins';
+        footerLink.textContent = 'الذهاب إلى لوحة الإدارة ↗';
+        footer.append(footerLink);
+    }
+    footerLink.hidden = !allowed;
+    footerLink.setAttribute('aria-hidden', String(!allowed));
+
+    if (!menuLink) {
+        menuLink = document.createElement('a');
+        menuLink.id = 'adminMenuGate';
+        menuLink.href = '#admins';
+        menuLink.textContent = 'لوحة الإدارة';
+        menu.append(menuLink);
+    }
+    menuLink.hidden = !allowed;
+    menuLink.setAttribute('aria-hidden', String(!allowed));
+}
+
+function ensurePageNavigation() {
+    const page = $('page');
+    if (!page || $('pageNavigation')) return;
+    const nav = document.createElement('div');
+    nav.id = 'pageNavigation';
+    nav.className = 'page-navigation';
+    nav.innerHTML = `
+        <button type="button" class="action secondary compact" id="pageMenuToggle" aria-expanded="false">القائمة ☰</button>
+        <nav class="home-menu" id="pageMenu" aria-label="التنقل بين الصفحات" hidden>
+            <a href="#">الواجهة الرئيسية</a>
+            <a href="#profile">الملف الشخصي</a>
+            <a href="#content">المحتويات</a>
+            <a href="#questions">الاختبارات</a>
+            <a href="#challenges">التحديات</a>
+            <a href="#leaders">المتصدّرون</a>
+            <a href="#admins" id="pageAdminGate" hidden>لوحة الإدارة</a>
+        </nav>`;
+    const back = $('backHome');
+    back?.insertAdjacentElement('afterend', nav);
+    $('pageMenuToggle')?.addEventListener('click', () => {
+        const menu = $('pageMenu');
+        if (!menu) return;
+        menu.hidden = !menu.hidden;
+        $('pageMenuToggle')?.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+}
+
+function syncPageNavigation() {
+    const link = $('pageAdminGate');
+    if (link) {
+        link.hidden = !hasAdminAccess();
+        link.setAttribute('aria-hidden', String(!hasAdminAccess()));
+    }
+}
 
 function hasActiveWork() {
     return Boolean(
@@ -114,16 +185,13 @@ async function boot() {
 
         state.user = session.user;
 
-        // تحميل الملف الشخصي أولًا حتى لا تظهر بيانات قديمة أو فارغة.
-        await loadOwnProfile();
+        // تحميل الملف الشخصي والصلاحيات والأسبوع المنشور قبل إظهار الواجهة؛
+        // حتى لا يظهر رابط إدارة خاطئ أو رقم أسبوع قديم عند الفتح.
+        await Promise.allSettled([loadOwnProfile(), loadStaff(), loadCurrentWeek()]);
         render();
 
-        // بقية بيانات الموقع لا ينبغي أن تؤخر ظهور الملف الشخصي.
-        await Promise.allSettled([
-            loadStaff(),
-            loadCurrentWeek(),
-            loadSiteSettings()
-        ]);
+        // إعدادات الهوية لا ينبغي أن تؤخر ظهور الصفحة.
+        await Promise.allSettled([loadSiteSettings()]);
     } catch (error) {
         console.error('SMART EYE boot error:', error);
 
@@ -154,6 +222,7 @@ async function loadOwnProfile() {
     state.profile = data;
     state.profileLoaded = true;
     updateHomeProfile();
+    updateHomeAdminGate();
 }
 
 function showProfileLoadError() {
@@ -179,6 +248,8 @@ async function loadStaff({ strict = false } = {}) {
     if (error) {
         console.warn('Staff role lookup', error);
         state.roles = [];
+        updateHomeAdminGate();
+        syncPageNavigation();
         if (strict) {
             throw new Error(
                 `تم تسجيل الدخول، لكن تعذّر التحقق من صلاحيات الحساب (staff_roles): ${error.message || 'خطأ في قاعدة البيانات'}`
@@ -187,17 +258,17 @@ async function loadStaff({ strict = false } = {}) {
     } else {
         state.roles = (data || []).map(row => row.role_key);
     }
+    updateHomeAdminGate();
+    syncPageNavigation();
 }
 
 async function loadCurrentWeek() {
-    try {
-        await Promise.all([
-            db.rpc('smart_eye_close_expired_exams'),
-            db.rpc('smart_eye_close_expired_challenge_sessions')
-        ]);
-    } catch (error) {
-        console.warn('Expire scheduled work', error);
-    }
+    // لا ننتظر مهام الإغلاق المجدولة قبل قراءة الأسبوع المنشور؛
+    // هذه المهام لا ينبغي أن تؤخر ظهور بيانات الصفحة الرئيسية.
+    Promise.all([
+        db.rpc('smart_eye_close_expired_exams'),
+        db.rpc('smart_eye_close_expired_challenge_sessions')
+    ]).catch(error => console.warn('Expire scheduled work', error));
 
     let current = null;
 
@@ -331,9 +402,9 @@ async function loginAdmin(email, password) {
     }
 
     await loadStaff({ strict: true });
-    return state.roles.some(role =>
-        ['owner', 'supervisor', 'question_setter'].includes(role)
-    );
+    updateHomeAdminGate();
+    syncPageNavigation();
+    return hasAdminAccess();
 }
 
 async function logoutAdmin() {
@@ -344,19 +415,25 @@ async function logoutAdmin() {
     state.profile = null;
     state.profileLoaded = false;
     state.roles = [];
+    updateHomeAdminGate();
+    syncPageNavigation();
 
     const { data, error: anonymousError } = await db.auth.signInAnonymously();
     if (anonymousError) throw anonymousError;
 
     state.user = data.user;
-    await loadOwnProfile();
-    await loadStaff();
+    await Promise.allSettled([loadOwnProfile(), loadStaff()]);
+    updateHomeAdminGate();
+    syncPageNavigation();
+    render();
 }
 
 function setPage(key, titleOverride) {
     state.activeSection = key;
     $('home').style.display = 'none';
     $('page').classList.add('active');
+    ensurePageNavigation();
+    syncPageNavigation();
     $('crumbHome').href = `#${key}`;
     $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
     $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
@@ -454,6 +531,7 @@ const moduleContext = {
     $, esc, panel, empty,
     groups, groupNames, subjectMark, subjectLabel,
     state, notify, formatPoints, updateHomeProfile,
+    hasAdminAccess, updateHomeAdminGate,
     switchCurrentWeek, loginAdmin, logoutAdmin, render
 };
 
@@ -465,3 +543,4 @@ const setupModule = createSetupModule(moduleContext);
 
 startSiteUpdateChecker();
 boot();
+ 
