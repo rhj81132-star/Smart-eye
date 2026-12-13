@@ -194,3 +194,12 @@ body:before{opacity:.19;background-size:100% 100%;}
 .report-recommendation p{margin:0;line-height:1.9}
 .report-index{display:grid;place-items:center;flex:0 0 25px;width:25px;height:25px;border-radius:50%;border:1px solid rgba(199,173,135,.25);color:#D2B88F;font:12px Manrope,sans-serif}
 @media(max-width:600px){.report-insight-grid{grid-template-columns:1fr;gap:8px}.report-insight{padding:12px}}
+.about-people {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+.about-people-title {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
