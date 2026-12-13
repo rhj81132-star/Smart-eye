@@ -1,9 +1,68 @@
-
 import { db } from '../supabase.js';
 
 export function createProfileModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, updateHomeProfile, subjectMark } = ctx;
   const { state } = ctx;
+  const AVATAR_BUCKET = 'smart-eye-avatars';
+  const MAX_AVATAR_SIZE = 3 * 1024 * 1024;
+  const ALLOWED_AVATAR_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+  function avatarExtension(file) {
+    return file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+  }
+
+  function validateAvatar(file) {
+    if (!file) return;
+    if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
+      throw new Error('صيغة الصورة غير مدعومة. استخدم PNG أو JPG أو WebP.');
+    }
+    if (file.size > MAX_AVATAR_SIZE) {
+      throw new Error('حجم الصورة يتجاوز 3MB.');
+    }
+  }
+
+  function bindAvatarPicker({ input, preview, triggers, initialUrl = '/owl.svg' }) {
+    let previewUrl = null;
+    const openPicker = () => input?.click();
+    triggers.forEach(trigger => {
+      if (trigger) trigger.onclick = openPicker;
+    });
+
+    if (input) {
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          validateAvatar(file);
+        } catch (err) {
+          input.value = '';
+          if (preview) preview.src = initialUrl;
+          notify(err.message, 'error');
+          return;
+        }
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(file);
+        if (preview) {
+          preview.src = previewUrl;
+          preview.style.objectFit = 'cover';
+        }
+      };
+    }
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }
+
+  async function uploadAvatar(file) {
+    validateAvatar(file);
+    const path = `${state.user.id}/avatar-${Date.now()}.${avatarExtension(file)}`;
+    const { error } = await db.storage.from(AVATAR_BUCKET).upload(path, file, {
+      upsert: false,
+      contentType: file.type
+    });
+    if (error) throw error;
+    return path;
+  }
 
   async function renderProfile(profileId) {
     const own = !profileId || profileId === state.user?.id;
@@ -11,16 +70,11 @@ export function createProfileModule(ctx) {
     const body = $('pageBody');
 
     if (!state.user) {
-      body.innerHTML = empty(
-        'لم تكتمل تهيئة الحساب. أعد تحميل الصفحة وحاول مجددًا.'
-      );
+      body.innerHTML = empty('لم تكتمل تهيئة الحساب. أعد تحميل الصفحة وحاول مجددًا.');
       return;
     }
-
     if (own && !state.profileLoaded) {
-      body.innerHTML = empty(
-        'جارٍ التحقق من بيانات حسابك…'
-      );
+      body.innerHTML = empty('جارٍ التحقق من بيانات حسابك…');
       return;
     }
 
@@ -36,193 +90,91 @@ export function createProfileModule(ctx) {
         body.innerHTML = panel(`
           <div class="eyebrow">YOUR IDENTITY</div>
           <h3 class="panel-title">أنشئ حسابك الشخصي</h3>
-
           <form id="createProfileForm">
             <div class="field">
               <label>الاسم</label>
               <input id="createProfileName" maxlength="70" required placeholder="الاسم الذي سيظهر للمشاركين">
             </div>
-
             <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
               <button type="button" id="createAvatarTrigger" aria-label="إضافة صورة شخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
                 <img id="createAvatarPreview" src="/owl.svg" alt="" style="width:100%;height:100%;object-fit:contain">
               </button>
-
               <button type="button" class="action secondary" id="createAvatarButton">إضافة صورة</button>
-
               <input id="createProfileAvatar" type="file" accept="image/png,image/jpeg,image/webp" hidden>
             </div>
-
             <div class="field">
               <label>نبذة</label>
               <textarea id="createProfileBio" maxlength="500"></textarea>
             </div>
-
-            <button class="action">إنشاء الحساب</button>
-            <div class="notice" id="createProfileNotice"></div>
+            <button class="action" type="submit">إنشاء الحساب</button>
+            <div class="notice" id="createProfileNotice" aria-live="polite"></div>
           </form>
         `);
 
         const createAvatarInput = $('createProfileAvatar');
-        const createAvatarPreview = $('createAvatarPreview');
-
-        const openCreateAvatarPicker = () => createAvatarInput.click();
-
-        $('createAvatarTrigger').onclick = openCreateAvatarPicker;
-        $('createAvatarButton').onclick = openCreateAvatarPicker;
-
-        let createAvatarPreviewUrl = null;
-
-        createAvatarInput.onchange = () => {
-          const file = createAvatarInput.files?.[0];
-
-          if (createAvatarPreviewUrl) {
-            URL.revokeObjectURL(createAvatarPreviewUrl);
-          }
-
-          createAvatarPreviewUrl = null;
-
-          if (!file) {
-            createAvatarPreview.src = '/owl.svg';
-            return;
-          }
-
-          if (
-            file.size > 3 * 1024 * 1024 ||
-            !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-          ) {
-            createAvatarInput.value = '';
-            createAvatarPreview.src = '/owl.svg';
-            notify('الصورة يجب أن تكون PNG أو JPG أو WebP وألا يتجاوز حجمها 3MB.', 'error');
-            return;
-          }
-
-          createAvatarPreviewUrl = URL.createObjectURL(file);
-          createAvatarPreview.src = createAvatarPreviewUrl;
-          createAvatarPreview.style.objectFit = 'cover';
-        };
+        const cleanupPreview = bindAvatarPicker({
+          input: createAvatarInput,
+          preview: $('createAvatarPreview'),
+          triggers: [$('createAvatarTrigger'), $('createAvatarButton')]
+        });
 
         $('createProfileForm').onsubmit = async (e) => {
           e.preventDefault();
-
-          const b = e.submitter;
-          b.disabled = true;
-
+          const form = e.currentTarget;
+          const button = form.querySelector('button[type="submit"]');
+          const notice = $('createProfileNotice');
+          button.disabled = true;
+          button.textContent = 'جارٍ إنشاء الحساب…';
           let uploadedAvatarPath = null;
-
           try {
             const displayName = $('createProfileName').value.trim();
-
-            if (!displayName) {
-              throw new Error('اكتب الاسم الذي سيظهر للمشاركين.');
-            }
-
+            if (!displayName) throw new Error('اكتب الاسم الذي سيظهر للمشاركين.');
             const file = createAvatarInput.files?.[0];
             let avatar_path = null;
-
             if (file) {
-              if (file.size > 3 * 1024 * 1024) {
-                throw new Error('حجم الصورة يتجاوز 3MB.');
-              }
-
-              if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-                throw new Error('صيغة الصورة غير مدعومة.');
-              }
-
-              const ext = file.type === 'image/png'
-                ? 'png'
-                : file.type === 'image/webp'
-                  ? 'webp'
-                  : 'jpg';
-
-              uploadedAvatarPath = `${state.user.id}/avatar-${Date.now()}.${ext}`;
-
-              const up = await db.storage
-                .from('smart-eye-avatars')
-                .upload(uploadedAvatarPath, file, {
-                  upsert: false,
-                  contentType: file.type
-                });
-
-              if (up.error) throw up.error;
-
+              uploadedAvatarPath = await uploadAvatar(file);
               avatar_path = uploadedAvatarPath;
             }
-
             const { data, error } = await db.from('profiles').insert({
               id: state.user.id,
               display_name: displayName,
               bio: $('createProfileBio').value.trim(),
               avatar_path
             }).select().single();
-
             if (error) throw error;
-
             state.profile = data;
+            cleanupPreview();
             updateHomeProfile();
             notify('تم إنشاء حسابك الشخصي.', 'success');
-            renderProfile();
-
+            await renderProfile();
           } catch (err) {
             if (uploadedAvatarPath) {
-              const cleanup = await db.storage
-                .from('smart-eye-avatars')
-                .remove([uploadedAvatarPath]);
-
-              if (cleanup.error) {
-                console.warn('Avatar cleanup after profile creation failure', cleanup.error);
-              }
+              const cleanup = await db.storage.from(AVATAR_BUCKET).remove([uploadedAvatarPath]);
+              if (cleanup.error) console.warn('Avatar cleanup after profile creation failure', cleanup.error);
             }
-
-            $('createProfileNotice').textContent =
-              err.message || 'تعذّر إنشاء الحساب.';
-
-            $('createProfileNotice').className = 'notice error';
-
+            notice.textContent = err.message || 'تعذّر إنشاء الحساب.';
+            notice.className = 'notice error';
           } finally {
-            b.disabled = false;
+            button.disabled = false;
+            button.textContent = 'إنشاء الحساب';
           }
         };
-
-        return;
+      } else {
+        body.innerHTML = empty('هذا الملف الشخصي غير متاح.');
       }
-
-      body.innerHTML = empty('هذا الملف الشخصي غير متاح.');
       return;
     }
 
     const [hon, notes, ach, lb, shares, subjects] = await Promise.all([
-      db.from('user_honorary_roles')
-        .select('label')
-        .eq('user_id', id)
-        .maybeSingle(),
-
-      db.from('profile_notes')
-        .select('note_text')
-        .eq('user_id', id)
-        .maybeSingle(),
-
-      db.from('profile_achievements')
-        .select('*')
-        .eq('user_id', id)
-        .order('achieved_at', { ascending: false }),
-
-      db.from('leaderboard')
-        .select('rank_number,total_points')
-        .eq('user_id', id)
-        .maybeSingle(),
-
+      db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
+      db.from('profile_notes').select('note_text').eq('user_id', id).maybeSingle(),
+      db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
+      db.from('leaderboard').select('rank_number,total_points').eq('user_id', id).maybeSingle(),
       own
-        ? db.from('exam_achievement_shares')
-            .select('attempt_id,subject_id,show_on_profile,show_on_leaderboard')
-            .order('subject_id')
+        ? db.from('exam_achievement_shares').select('attempt_id,subject_id,show_on_profile,show_on_leaderboard').order('subject_id')
         : Promise.resolve({ data: [], error: null }),
-
       own
-        ? db.from('subjects')
-            .select('id,name_ar')
-            .eq('is_active', true)
-            .order('sort_order')
+        ? db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order')
         : Promise.resolve({ data: [], error: null })
     ]);
 
@@ -232,9 +184,8 @@ export function createProfileModule(ctx) {
     const achievements = ach.data || [];
     const shareRows = shares.data || [];
     const subjectRows = subjects.data || [];
-
     const avatarUrl = p.avatar_path
-      ? db.storage.from('smart-eye-avatars').getPublicUrl(p.avatar_path).data.publicUrl
+      ? db.storage.from(AVATAR_BUCKET).getPublicUrl(p.avatar_path).data.publicUrl
       : null;
 
     const profileCard = panel(`
@@ -244,138 +195,102 @@ export function createProfileModule(ctx) {
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
             : `<img src="/owl.svg" alt="" class="avatar-default">`}
         </div>
-
         <div>
           <h2>${esc(p.display_name)}</h2>
           <p>
             <span class="rank">#${rank}</span>
-            ${hon
-              ? ` <span class="honorary-star" aria-label="هوية شرفية">✦</span> ${esc(honor)}`
-              : ''}
+            ${honor ? ` <span class="honorary-star" aria-label="هوية شرفية">✦</span> ${esc(honor)}` : ''}
           </p>
         </div>
       </div>
-
       <div class="bio-view">${esc(p.bio || 'لم يضف نبذة شخصية بعد.')}</div>
-
       ${own ? `
         <div class="page-tools">
-          <button class="action secondary" id="editProfileToggle">تعديل الملف</button>
+          <button class="action secondary" id="editProfileToggle" type="button">تعديل الملف</button>
         </div>
-
         <form id="editProfileForm" class="hidden" style="margin-top:22px">
           <div class="field">
             <label>الاسم</label>
             <input id="profileName" maxlength="70" required value="${esc(p.display_name)}">
           </div>
-
           <div class="avatar-picker-row" style="display:flex;align-items:center;gap:12px;margin:12px 0 20px">
             <button type="button" id="editAvatarTrigger" aria-label="تغيير الصورة الشخصية" style="width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);padding:0;overflow:hidden;display:grid;place-items:center;cursor:pointer">
               ${avatarUrl
                 ? `<img id="editAvatarPreview" src="${esc(avatarUrl)}" alt="الصورة الحالية" style="width:100%;height:100%;object-fit:cover">`
                 : `<img id="editAvatarPreview" src="/owl.svg" alt="" style="width:100%;height:100%;object-fit:contain">`}
             </button>
-
             <button type="button" class="action secondary" id="editAvatarButton">تغيير الصورة</button>
-
             <input id="profileAvatar" type="file" accept="image/png,image/jpeg,image/webp" hidden>
           </div>
-
           <div class="field">
             <label>النبذة</label>
             <textarea id="profileBio" maxlength="500">${esc(p.bio || '')}</textarea>
           </div>
-
-          <button class="action">حفظ التعديلات</button>
-          <div class="notice" id="profileFormNotice"></div>
+          <button class="action" type="submit">حفظ التعديلات</button>
+          <div class="notice" id="profileFormNotice" aria-live="polite"></div>
         </form>
       ` : ''}
     `);
 
     body.innerHTML = `
-      ${note
-        ? panel(`
-            <details class="profile-note">
-              <summary>
-                <span class="eyebrow">ملاحظة</span>
-                <span class="small muted">عرض الملاحظة</span>
-              </summary>
-              <p class="muted">${esc(note)}</p>
-            </details>
-          `, 'soft')
-        : ''}
-
+      ${note ? panel(`
+        <div class="profile-note-cloud">
+          <div class="profile-note-heading"><span class="eyebrow">ملاحظة</span>${own ? '<span class="small muted">تظهر فوق ملفك الشخصي</span>' : ''}</div>
+          <p>${esc(note)}</p>
+        </div>
+      `, 'soft') : ''}
+      ${own ? panel(`
+        <div class="profile-note-tools">
+          <div>
+            <strong>${note ? 'ملاحظتك الشخصية' : 'أضف ملاحظة'}</strong>
+            <div class="small muted">${note ? 'يمكنك تحديثها أو حذفها متى شئت.' : 'اكتب شيئًا قصيرًا يظهر كفقاعة فوق حسابك.'}</div>
+          </div>
+          <button class="action secondary" id="toggleProfileNote" type="button">${note ? 'تعديل الملاحظة' : 'إضافة ملاحظة'}</button>
+        </div>
+        <form id="profileNoteForm" class="${note ? 'hidden' : ''}" style="margin-top:14px">
+          <div class="field">
+            <label for="profileNoteText">ملاحظتك</label>
+            <textarea id="profileNoteText" maxlength="180" rows="3" placeholder="اكتب ملاحظة قصيرة…">${esc(note)}</textarea>
+            <div class="small muted">180 حرفًا كحد أقصى.</div>
+          </div>
+          <div class="page-tools">
+            <button class="action" type="submit">${note ? 'حفظ الملاحظة' : 'نشر الملاحظة'}</button>
+            ${note ? '<button class="action secondary" id="deleteProfileNote" type="button">حذف الملاحظة</button>' : ''}
+          </div>
+          <div class="notice" id="profileNoteNotice" aria-live="polite"></div>
+        </form>
+      `, 'soft') : ''}
       ${profileCard}
-
-      ${own && shareRows.length
-        ? panel(`
-            <div class="row">
-              <h3 class="panel-title">خصوصية الإنجازات</h3>
-              <span class="eyebrow">تحكم بالظهور</span>
+      ${own && shareRows.length ? panel(`
+        <div class="row">
+          <h3 class="panel-title">خصوصية الإنجازات</h3>
+          <span class="eyebrow">تحكم بالظهور</span>
+        </div>
+        <p class="small muted">اختاري ما يظهر في ملفك الشخصي وما يمكن عرضه بجانب اسمك في لوحة الصدارة.</p>
+        ${shareRows.map(sh => {
+          const sub = subjectRows.find(x => x.id === sh.subject_id);
+          return `
+            <div class="share-row">
+              <div>${subjectMark(sh.subject_id, 17)} <strong>${esc(sub?.name_ar || sh.subject_id)}</strong></div>
+              <label class="checkline"><input type="checkbox" data-share-profile="${sh.attempt_id}::${sh.subject_id}" ${sh.show_on_profile ? 'checked' : ''}> الملف</label>
+              <label class="checkline"><input type="checkbox" data-share-board="${sh.attempt_id}::${sh.subject_id}" ${sh.show_on_leaderboard ? 'checked' : ''}> الصدارة</label>
             </div>
-
-            <p class="small muted">
-              اختاري ما يظهر في ملفك الشخصي وما يمكن عرضه بجانب اسمك في لوحة الصدارة.
-            </p>
-
-            ${shareRows.map(sh => {
-              const sub = subjectRows.find(x => x.id === sh.subject_id);
-
-              return `
-                <div class="share-row">
-                  <div>
-                    ${subjectMark(sh.subject_id, 17)}
-                    <strong>${esc(sub?.name_ar || sh.subject_id)}</strong>
-                  </div>
-
-                  <label class="checkline">
-                    <input
-                      type="checkbox"
-                      data-share-profile="${sh.attempt_id}::${sh.subject_id}"
-                      ${sh.show_on_profile ? 'checked' : ''}
-                    >
-                    الملف
-                  </label>
-
-                  <label class="checkline">
-                    <input
-                      type="checkbox"
-                      data-share-board="${sh.attempt_id}::${sh.subject_id}"
-                      ${sh.show_on_leaderboard ? 'checked' : ''}
-                    >
-                    الصدارة
-                  </label>
-                </div>
-              `;
-            }).join('')}
-          `, 'soft')
-        : ''}
-
+          `;
+        }).join('')}
+      `, 'soft') : ''}
       <section class="panel">
         <div class="row">
           <h3 class="panel-title">السِجلّ</h3>
           <span class="eyebrow">${achievements.length} إنجاز</span>
         </div>
-
         ${achievements.length
           ? achievements.map(a => `
               <div class="achievement">
                 <div>
-                  <strong>
-                    ${a.subject_id ? subjectMark(a.subject_id, 16) : ''}
-                    ${esc(a.title)}
-                  </strong>
-
-                  <div class="small dim">
-                    ${esc(a.subtitle || '')}
-                    ${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}
-                  </div>
+                  <strong>${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
+                  <div class="small dim">${esc(a.subtitle || '')}${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}</div>
                 </div>
-
-                <span class="score">
-                  ${Number(a.score).toLocaleString('en-US')} /
-                  ${Number(a.max_score).toLocaleString('en-US')}
-                </span>
+                <span class="score">${Number(a.score).toLocaleString('en-US')} / ${Number(a.max_score).toLocaleString('en-US')}</span>
               </div>
             `).join('')
           : empty('لم يتم مشاركة أي إنجازات')}
@@ -383,156 +298,152 @@ export function createProfileModule(ctx) {
     `;
 
     if (own) {
-      $('editProfileToggle').onclick = () => {
-        $('editProfileForm').classList.toggle('hidden');
-      };
-
-      const editAvatarInput = $('profileAvatar');
-
-      const openEditAvatarPicker = () => editAvatarInput.click();
-
-      $('editAvatarTrigger').onclick = openEditAvatarPicker;
-      $('editAvatarButton').onclick = openEditAvatarPicker;
-
-      let editAvatarPreviewUrl = null;
-
-      editAvatarInput.onchange = () => {
-        const file = editAvatarInput.files?.[0];
-
-        if (!file) return;
-
-        if (
-          file.size > 3 * 1024 * 1024 ||
-          !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-        ) {
-          editAvatarInput.value = '';
-          notify('تعذّر استخدام الصورة.', 'error');
+      $('toggleProfileNote').onclick = () => $('profileNoteForm').classList.toggle('hidden');
+      $('profileNoteForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const button = form.querySelector('button[type="submit"]');
+        const notice = $('profileNoteNotice');
+        const noteText = $('profileNoteText').value.trim();
+        if (noteText.length > 180) {
+          notice.textContent = 'الملاحظة أطول من الحد المسموح.';
+          notice.className = 'notice error';
           return;
         }
-
-        if (editAvatarPreviewUrl) {
-          URL.revokeObjectURL(editAvatarPreviewUrl);
+        if (!noteText) {
+          notice.textContent = 'اكتب الملاحظة أولًا، أو استخدم زر الحذف لإزالتها.';
+          notice.className = 'notice error';
+          return;
         }
-
-        editAvatarPreviewUrl = URL.createObjectURL(file);
-
-        const currentPreview = $('editAvatarPreview');
-        currentPreview.src = editAvatarPreviewUrl;
-        currentPreview.style.objectFit = 'cover';
+        button.disabled = true;
+        const oldText = button.textContent;
+        button.textContent = 'جارٍ الحفظ…';
+        try {
+          const { error } = await db.from('profile_notes').upsert({
+            user_id: state.user.id,
+            note_text: noteText,
+            updated_at: new Date().toISOString()
+          }, { onConflict: 'user_id' });
+          if (error) throw error;
+          await renderProfile();
+          notify('تم حفظ ملاحظتك الشخصية.', 'success');
+        } catch (err) {
+          notice.textContent = err.message || 'تعذّر حفظ الملاحظة.';
+          notice.className = 'notice error';
+        } finally {
+          button.disabled = false;
+          button.textContent = oldText;
+        }
       };
+
+      const deleteNoteButton = $('deleteProfileNote');
+      if (deleteNoteButton) {
+        deleteNoteButton.onclick = async () => {
+          if (!confirm('هل تريد حذف ملاحظتك الشخصية؟')) return;
+          deleteNoteButton.disabled = true;
+          deleteNoteButton.textContent = 'جارٍ الحذف…';
+          const notice = $('profileNoteNotice');
+          try {
+            const { error } = await db.from('profile_notes').delete().eq('user_id', state.user.id);
+            if (error) throw error;
+            await renderProfile();
+            notify('تم حذف الملاحظة.', 'success');
+          } catch (err) {
+            notice.textContent = err.message || 'تعذّر حذف الملاحظة.';
+            notice.className = 'notice error';
+          } finally {
+            deleteNoteButton.disabled = false;
+            deleteNoteButton.textContent = 'حذف الملاحظة';
+          }
+        };
+      }
+
+      $('editProfileToggle').onclick = () => $('editProfileForm').classList.toggle('hidden');
+      const editAvatarInput = $('profileAvatar');
+      bindAvatarPicker({
+        input: editAvatarInput,
+        preview: $('editAvatarPreview'),
+        triggers: [$('editAvatarTrigger'), $('editAvatarButton')],
+        initialUrl: avatarUrl || '/owl.svg'
+      });
 
       body.querySelectorAll('[data-share-profile]').forEach(el => {
         el.onchange = async () => {
           const [attempt_id, subject_id] = el.dataset.shareProfile.split('::');
-
-          const { error } = await db.from('exam_achievement_shares')
-            .update({
-              show_on_profile: el.checked,
-              updated_at: new Date().toISOString()
-            })
-            .eq('attempt_id', attempt_id)
-            .eq('subject_id', subject_id);
-
+          el.disabled = true;
+          const { error } = await db.from('exam_achievement_shares').update({
+            show_on_profile: el.checked,
+            updated_at: new Date().toISOString()
+          }).eq('attempt_id', attempt_id).eq('subject_id', subject_id);
           if (error) {
             el.checked = !el.checked;
             notify(error.message, 'error');
           } else {
             notify('حُدّثت خصوصية الإنجاز.', 'success');
           }
+          el.disabled = false;
         };
       });
-
       body.querySelectorAll('[data-share-board]').forEach(el => {
         el.onchange = async () => {
           const [attempt_id, subject_id] = el.dataset.shareBoard.split('::');
-
-          const { error } = await db.from('exam_achievement_shares')
-            .update({
-              show_on_leaderboard: el.checked,
-              updated_at: new Date().toISOString()
-            })
-            .eq('attempt_id', attempt_id)
-            .eq('subject_id', subject_id);
-
+          el.disabled = true;
+          const { error } = await db.from('exam_achievement_shares').update({
+            show_on_leaderboard: el.checked,
+            updated_at: new Date().toISOString()
+          }).eq('attempt_id', attempt_id).eq('subject_id', subject_id);
           if (error) {
             el.checked = !el.checked;
             notify(error.message, 'error');
           } else {
             notify('حُدّثت خصوصية الإنجاز.', 'success');
           }
+          el.disabled = false;
         };
       });
 
       $('editProfileForm').onsubmit = async (e) => {
         e.preventDefault();
-
         if (!confirm('حفظ تعديلات الملف الشخصي؟')) return;
-
-        const b = e.submitter;
-        b.disabled = true;
-
+        const form = e.currentTarget;
+        const button = form.querySelector('button[type="submit"]');
+        const notice = $('profileFormNotice');
+        button.disabled = true;
+        button.textContent = 'جارٍ الحفظ…';
+        let uploadedPath = null;
         try {
+          const displayName = $('profileName').value.trim();
+          if (!displayName) throw new Error('اكتب الاسم الذي سيظهر للمشاركين.');
           let avatar_path = p.avatar_path || null;
-          const file = $('profileAvatar').files?.[0];
-
+          const file = editAvatarInput.files?.[0];
           if (file) {
-            if (file.size > 3 * 1024 * 1024) {
-              throw new Error('حجم الصورة يتجاوز 3MB.');
-            }
-
-            if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-              throw new Error('صيغة الصورة غير مدعومة.');
-            }
-
-            const ext = file.type === 'image/png'
-              ? 'png'
-              : file.type === 'image/webp'
-                ? 'webp'
-                : 'jpg';
-
-            const path = `${state.user.id}/avatar-${Date.now()}.${ext}`;
-
-            const up = await db.storage
-              .from('smart-eye-avatars')
-              .upload(path, file, {
-                upsert: true,
-                contentType: file.type
-              });
-
-            if (up.error) throw up.error;
-
-            avatar_path = path;
+            uploadedPath = await uploadAvatar(file);
+            avatar_path = uploadedPath;
           }
-
           const { data, error } = await db.from('profiles').update({
-            display_name: $('profileName').value.trim(),
+            display_name: displayName,
             bio: $('profileBio').value.trim(),
             avatar_path
           }).eq('id', state.user.id).select().single();
-
           if (error) throw error;
-
           state.profile = data;
-
           if (file && p.avatar_path && p.avatar_path !== avatar_path) {
-            const removed = await db.storage
-              .from('smart-eye-avatars')
-              .remove([p.avatar_path]);
-
-            if (removed.error) {
-              console.warn('Old avatar cleanup', removed.error);
-            }
+            const removed = await db.storage.from(AVATAR_BUCKET).remove([p.avatar_path]);
+            if (removed.error) console.warn('Old avatar cleanup', removed.error);
           }
-
           updateHomeProfile();
-          renderProfile();
+          await renderProfile();
           notify('تم حفظ الملف الشخصي.', 'success');
-
         } catch (err) {
-          $('profileFormNotice').textContent = err.message;
-
+          if (uploadedPath) {
+            const cleanup = await db.storage.from(AVATAR_BUCKET).remove([uploadedPath]);
+            if (cleanup.error) console.warn('New avatar cleanup after profile update failure', cleanup.error);
+          }
+          notice.textContent = err.message || 'تعذّر حفظ الملف الشخصي.';
+          notice.className = 'notice error';
         } finally {
-          b.disabled = false;
+          button.disabled = false;
+          button.textContent = 'حفظ التعديلات';
         }
       };
     }
@@ -540,74 +451,30 @@ export function createProfileModule(ctx) {
 
   async function renderLeaders() {
     const body = $('pageBody');
-
-    const [{ data: leaders, error }, { data: shared, error: sharedError }] =
-      await Promise.all([
-        db.from('leaderboard')
-          .select('user_id,display_name,total_points,rank_number')
-          .order('total_points', { ascending: false })
-          .limit(500),
-
-        db.from('leaderboard_shared_exam_achievements')
-          .select('user_id,title,subtitle,score,max_score,achieved_at,subject_id')
-          .order('achieved_at', { ascending: false })
-          .limit(1000)
-      ]);
-
+    const [{ data: leaders, error }, { data: shared, error: sharedError }] = await Promise.all([
+      db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(500),
+      db.from('leaderboard_shared_exam_achievements').select('user_id,title,subtitle,score,max_score,achieved_at,subject_id').order('achieved_at', { ascending: false }).limit(1000)
+    ]);
     if (error) throw error;
     if (sharedError) throw sharedError;
-
     const grouped = new Map();
-
     (shared || []).forEach(a => {
-      if (!grouped.has(a.user_id)) {
-        grouped.set(a.user_id, []);
-      }
-
+      if (!grouped.has(a.user_id)) grouped.set(a.user_id, []);
       grouped.get(a.user_id).push(a);
     });
-
     body.innerHTML = panel(`
       <h3 class="panel-title">ترتيب الساحة</h3>
-
-      ${(leaders || []).length
-        ? (leaders || []).map(x => `
-            <div class="leader-row">
-              <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">
-                ${x.rank_number === 1
-                  ? 'Ⅰ'
-                  : x.rank_number === 2
-                    ? 'Ⅱ'
-                    : x.rank_number === 3
-                      ? 'Ⅲ'
-                      : `#${x.rank_number}`}
-              </span>
-
-              <div>
-                <button class="leader-name" data-profile="${x.user_id}">
-                  ${esc(x.display_name)}
-                </button>
-
-                ${(grouped.get(x.user_id) || []).length
-                  ? `
-                    <div class="leader-achievements">
-                      ${grouped.get(x.user_id).map(a => `
-                        <span>
-                          ${subjectMark(a.subject_id, 14)}
-                          ${esc(a.title)} · ${esc(a.subtitle || '')}
-                        </span>
-                      `).join('')}
-                    </div>
-                  `
-                  : ''}
-              </div>
-
-              <span class="leader-points">${formatPoints(x.total_points)}</span>
-            </div>
-          `).join('')
-        : empty('لا توجد نتائج منشورة حتى الآن.')}
+      ${(leaders || []).length ? (leaders || []).map(x => `
+        <div class="leader-row">
+          <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">${x.rank_number === 1 ? 'Ⅰ' : x.rank_number === 2 ? 'Ⅱ' : x.rank_number === 3 ? 'Ⅲ' : `#${x.rank_number}`}</span>
+          <div>
+            <button class="leader-name" data-profile="${x.user_id}">${esc(x.display_name)}</button>
+            ${(grouped.get(x.user_id) || []).length ? `<div class="leader-achievements">${grouped.get(x.user_id).map(a => `<span>${subjectMark(a.subject_id, 14)} ${esc(a.title)} · ${esc(a.subtitle || '')}</span>`).join('')}</div>` : ''}
+          </div>
+          <span class="leader-points">${formatPoints(x.total_points)}</span>
+        </div>
+      `).join('') : empty('لا توجد نتائج منشورة حتى الآن.')}
     `);
-
     body.querySelectorAll('[data-profile]').forEach(b => {
       b.onclick = () => location.hash = 'profile/' + b.dataset.profile;
     });
@@ -615,4 +482,3 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
- 
