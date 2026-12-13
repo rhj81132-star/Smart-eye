@@ -165,12 +165,14 @@ export function createProfileModule(ctx) {
       return;
     }
 
-    const [hon, notes, ach, lb, profileComments] = await Promise.all([
+    const [hon, notes, ach, totalShares, lb, profileComments, challengeMedalSetting] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
       db.from('profile_notes').select('note_text,updated_at').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
+      db.from('exam_total_achievement_shares').select('attempt_id,exam_attempts!inner(id,user_id,score,exam_id,weekly_exams(title))').eq('show_on_profile', true).eq('exam_attempts.user_id', id),
       db.from('leaderboard').select('rank_number,total_points').eq('user_id', id).maybeSingle(),
-      own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null })
+      own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null }),
+      db.from('site_public_settings').select('setting_value').eq('setting_key','challenge_medal').maybeSingle()
     ]);
     // غياب جدول الرسائل لا يمنع فتح الملف الشخصي؛ تظهر الرسائل فارغة ويظل الملف متاحًا.
     if (profileComments.error) {
@@ -178,6 +180,8 @@ export function createProfileModule(ctx) {
       profileComments.data = [];
     }
 
+    if (totalShares.error) throw totalShares.error;
+    if (notes.error) throw notes.error;
     const rank = lb.data?.rank_number || 0;
     const noteUpdatedAt = notes.data?.updated_at ? new Date(notes.data.updated_at).getTime() : 0;
     const noteIsFresh = noteUpdatedAt > 0 && Date.now() - noteUpdatedAt < 24 * 60 * 60 * 1000;
@@ -188,6 +192,7 @@ export function createProfileModule(ctx) {
     }
     const honor = hon.data?.label || '';
     const achievements = ach.data || [];
+    const challengeMedal = String(challengeMedalSetting.data?.setting_value || '🏅').replace(/^"|"$/g,'');
     // الملف يعرض الهويات الشرفية التي أضافها المستخدم/الإدارة يدويًا فقط؛
     // أدوار الصلاحيات (مثل مسؤول المادة) ليست هويات شخصية ولا تُعرض هنا.
     const identities = [hon.data?.label].filter(Boolean);
@@ -246,21 +251,21 @@ export function createProfileModule(ctx) {
     `);
 
     body.innerHTML = `
-      ${profileCard}
-      ${own ? panel(`
+      ${note || own ? panel(`
         <div class="profile-action-head">
-          <div><strong>ملاحظتك الشخصية</strong>${note ? `<p class="profile-note-current">${esc(note)}</p>` : '<span class="small muted">مساحة قصيرة لملاحظة خاصة بك.</span>'}</div>
-          <button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل' : 'إضافة'}</button>
+          <div><strong>النوت</strong>${note ? `<p class="profile-note-current" id="profileNoteCurrent">${esc(note)}</p><span class="small muted">تختفي تلقائيًا بعد 24 ساعة من نشرها.</span>` : own ? '<span class="small muted">اكتب نوت تظهر في ملفك لمدة 24 ساعة.</span>' : ''}</div>
+          ${own ? `<button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل' : 'إضافة نوت'}</button>` : ''}
         </div>
-        <form id="profileNoteForm" class="hidden profile-fold-form">
-          <div class="field profile-compact-field"><textarea id="profileNoteText" maxlength="60" rows="1" placeholder="ملاحظة قصيرة…">${esc(note)}</textarea></div>
+        ${own ? `<form id="profileNoteForm" class="hidden profile-fold-form">
+          <div class="field profile-compact-field"><textarea id="profileNoteText" rows="3" placeholder="اكتب النوت…">${esc(note)}</textarea></div>
           <div class="page-tools profile-compact-tools">
-            <button class="action compact" type="submit">${note ? 'حفظ' : 'إضافة الملاحظة'}</button>
+            <button class="action compact" type="submit">${note ? 'حفظ النوت' : 'نشر النوت'}</button>
             ${note ? '<button class="action secondary compact" id="deleteProfileNote" type="button">حذف</button>' : ''}
           </div>
           <div class="notice" id="profileNoteNotice" aria-live="polite"></div>
-        </form>
+        </form>` : ''}
       `, 'soft profile-action-panel') : ''}
+      ${profileCard}
       ${own ? panel(`
         <div class="profile-action-head">
           <div><strong>طرح سؤال أو استفسار</strong><span class="small muted">تصل إجابتك هنا بشكل خاص.</span></div>
@@ -276,15 +281,15 @@ export function createProfileModule(ctx) {
       <section class="panel">
         <div class="row">
           <h3 class="panel-title">السِجلّ</h3>
-          <span class="eyebrow">${achievements.length} إنجاز</span>
+          <span class="eyebrow">${achievements.length + (totalShares.data || []).length} إنجاز</span>
         </div>
-        ${achievements.length
-          ? achievements.map(a => `
-              <div class="achievement">
+        ${((totalShares.data || []).length || achievements.length)
+          ? `${(totalShares.data || []).map(x => `<div class="achievement achievement-exam" role="button" tabindex="0" data-review-attempt="${esc(x.attempt_id)}"><div><strong>${esc(x.exam_attempts?.weekly_exams?.title || 'نتيجة اختبار')}</strong><div class="small dim">الدرجة الكلية · اضغط لعرض إجابات الاختبار</div>${own ? `<button type="button" class="action secondary compact" data-remove-total-achievement="${esc(x.attempt_id)}">حذف من السجل</button>` : ''}</div><span class="score">${Number(x.exam_attempts?.score || 0).toLocaleString('en-US')}</span></div>`).join('')}` + achievements.map(a => `
+              <div class="achievement ${a.achievement_type === 'exam' ? 'achievement-exam' : ''}" ${a.achievement_type === 'exam' ? `role="button" tabindex="0" data-review-attempt="${esc(a.source_id)}"` : ''}>
                 <div>
-                  <strong>${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
+                  <strong>${a.achievement_type === 'challenge' ? `<span class="challenge-medal-mini">${esc(challengeMedal)}</span> ` : ''}${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
                   <div class="small dim">${esc(a.subtitle || '')}${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}</div>
-                  ${a.achievement_type === 'exam' && own ? `<button type="button" class="action secondary compact" data-review-attempt="${esc(a.source_id)}">عرض إجاباتي</button><button type="button" class="action secondary compact" data-remove-exam-achievement="${esc(a.source_id)}::${esc(a.subject_id)}">حذف من السجل</button>` : ''}
+                  ${a.achievement_type === 'exam' ? `<div class="small dim">اضغط لعرض إجابات الاختبار</div>${own ? `<button type="button" class="action secondary compact" data-remove-exam-achievement="${esc(a.source_id)}::${esc(a.subject_id)}">حذف من السجل</button>` : ''}` : ''}
                 </div>
                 <span class="score">${Number(a.score).toLocaleString('en-US')} / ${Number(a.max_score).toLocaleString('en-US')}</span>
               </div>
@@ -292,6 +297,15 @@ export function createProfileModule(ctx) {
           : empty('لم يتم مشاركة أي إنجازات')}
       </section>
     `;
+
+    if (noteIsFresh) {
+      const expiresIn = Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - noteUpdatedAt));
+      window.setTimeout(async () => {
+        const currentNote = $('profileNoteCurrent');
+        if (currentNote) currentNote.remove();
+        if (own) { const { error } = await db.from('profile_notes').delete().eq('user_id', state.user.id).eq('updated_at', notes.data.updated_at); if (error) console.warn('Could not expire profile note', error); }
+      }, expiresIn);
+    }
 
     if (own) {
       $('profileCommentForm').onsubmit = async e => {
@@ -329,11 +343,6 @@ export function createProfileModule(ctx) {
         const button = form.querySelector('button[type="submit"]');
         const notice = $('profileNoteNotice');
         const noteText = $('profileNoteText').value.trim();
-        if (noteText.length > 60) {
-          notice.textContent = 'الملاحظة لا تتجاوز 60 حرفًا.';
-          notice.className = 'notice error';
-          return;
-        }
         if (!noteText) {
           notice.textContent = 'اكتب الملاحظة أولًا، أو استخدم زر الحذف لإزالتها.';
           notice.className = 'notice error';
@@ -391,14 +400,9 @@ export function createProfileModule(ctx) {
         initialUrl: avatarUrl || '/owl.svg'
       });
 
-      body.querySelectorAll('[data-review-attempt]').forEach(card => {
-        const openReview = event => { if (event.target.closest('[data-remove-exam-achievement]')) return; window.dispatchEvent(new CustomEvent('smart-eye-review-attempt', { detail: { attemptId: card.dataset.reviewAttempt } })); };
-        card.onclick = openReview;
-        card.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openReview(event); } };
-      });
       body.querySelectorAll('[data-remove-exam-achievement]').forEach(button => {
-        button.onclick = async () => {
-          if (!confirm('حذف هذا الإنجاز من سجلك؟ لن تُحذف نتيجة الاختبار الأصلية.')) return;
+        button.onclick = async (event) => {
+          event.stopPropagation(); if (!confirm('حذف هذا الإنجاز من سجلك؟ لن تُحذف نتيجة الاختبار الأصلية.')) return;
           const [attempt_id, subject_id] = button.dataset.removeExamAchievement.split('::');
           button.disabled = true;
           const { error } = await db.from('exam_achievement_shares').delete().eq('attempt_id', attempt_id).eq('subject_id', subject_id);
@@ -453,26 +457,37 @@ export function createProfileModule(ctx) {
         }
       };
     }
+    // مراجعة إجابات الاختبار متاحة لأي زائر يفتح السجل؛ العرض فقط دون تعديل.
+    body.querySelectorAll('[data-review-attempt]').forEach(button => {
+      button.onclick = () => window.dispatchEvent(new CustomEvent('smart-eye-review-attempt', { detail: { attemptId: button.dataset.reviewAttempt } })); if (button.getAttribute('role') === 'button') button.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); button.click(); } };
+    });
+    if (own) body.querySelectorAll('[data-remove-total-achievement]').forEach(button => { button.onclick = async (event) => { event.stopPropagation(); if (!confirm('حذف إنجاز الدرجة الكلية من سجلك؟ لن تُحذف نتيجة الاختبار الأصلية.')) return; button.disabled=true; const {error}=await db.from('exam_total_achievement_shares').update({show_on_profile:false,updated_at:new Date().toISOString()}).eq('attempt_id',button.dataset.removeTotalAchievement); if(error){button.disabled=false;notify(error.message,'error');return;} notify('حُذف الإنجاز من السجل.','success'); await renderProfile(); }; });
   }
 
   async function renderLeaders() {
     const body = $('pageBody');
-    const [{ data: leaders, error }, { data: shared, error: sharedError }] = await Promise.all([
+    const [{ data: leaders, error }, { data: shared, error: sharedError }, { data: totalShared, error: totalSharedError }, { data: medalSettings, error: medalError }] = await Promise.all([
       db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(500),
-      db.from('leaderboard_shared_exam_achievements').select('user_id,title,subtitle,score,max_score,achieved_at,subject_id').order('achieved_at', { ascending: false }).limit(1000)
+      db.from('leaderboard_shared_exam_achievements').select('user_id,title,subtitle,score,max_score,achieved_at,subject_id').order('achieved_at', { ascending: false }).limit(1000),
+      db.from('exam_total_achievement_shares').select('exam_attempts!inner(user_id,score,weekly_exams(title))').eq('show_on_leaderboard',true),
+      db.from('site_public_settings').select('setting_key,setting_value').in('setting_key',['medal_first','medal_second','medal_third','challenge_medal'])
     ]);
     if (error) throw error;
     if (sharedError) throw sharedError;
+    if (totalSharedError) throw totalSharedError;
+    if (medalError) throw medalError;
+    const medals = new Map((medalSettings || []).map(x => [x.setting_key, String(x.setting_value || '').replace(/^"|"$/g,'')]));
     const grouped = new Map();
     (shared || []).forEach(a => {
       if (!grouped.has(a.user_id)) grouped.set(a.user_id, []);
       grouped.get(a.user_id).push(a);
     });
+    (totalShared || []).forEach(x => { const a=x.exam_attempts; if(!a?.user_id)return; if(!grouped.has(a.user_id))grouped.set(a.user_id,[]); grouped.get(a.user_id).push({title:a.weekly_exams?.title || 'نتيجة اختبار',subtitle:'الدرجة الكلية',score:a.score,max_score:null,subject_id:null}); });
     body.innerHTML = panel(`
       <h3 class="panel-title">ترتيب الساحة</h3>
       ${(leaders || []).length ? (leaders || []).map(x => `
         <div class="leader-row">
-          <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">${x.rank_number === 1 ? 'Ⅰ' : x.rank_number === 2 ? 'Ⅱ' : x.rank_number === 3 ? 'Ⅲ' : `#${x.rank_number}`}</span>
+          <span class="leader-rank ${x.rank_number > 0 && x.rank_number <= 3 ? 'top' : ''}">${x.rank_number === 1 ? `<span class="leader-medal-icon">${esc(medals.get('medal_first') || '🥇')}</span>` : x.rank_number === 2 ? `<span class="leader-medal-icon">${esc(medals.get('medal_second') || '🥈')}</span>` : x.rank_number === 3 ? `<span class="leader-medal-icon">${esc(medals.get('medal_third') || '🥉')}</span>` : ''}<span>#${Number(x.rank_number || 0)}</span></span>
           <div>
             <button class="leader-name" data-profile="${x.user_id}">${esc(x.display_name)}</button>
             ${(grouped.get(x.user_id) || []).length ? `<div class="leader-achievements">${grouped.get(x.user_id).map(a => `<span>${subjectMark(a.subject_id, 14)} ${esc(a.title)} · ${esc(a.subtitle || '')}</span>`).join('')}</div>` : ''}
@@ -488,3 +503,4 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
+ 
