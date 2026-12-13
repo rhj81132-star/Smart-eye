@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -11,6 +12,62 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Beiruti:wght@300;400;500;600&family=Manrope:wght@300;400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/styles.css">
+
+  <style>
+    .profile-entry.profile-loading .profile-gate-title,
+    .profile-entry.profile-loading .profile-gate-desc {
+      color: transparent !important;
+      position: relative;
+      overflow: hidden;
+      border-radius: 3px;
+      user-select: none;
+      pointer-events: none;
+    }
+
+    .profile-entry.profile-loading .profile-gate-title {
+      width: 36%;
+      min-width: 115px;
+      height: 1.2em;
+      background: rgba(190, 166, 127, 0.09);
+    }
+
+    .profile-entry.profile-loading .profile-gate-desc {
+      display: block;
+      width: 72%;
+      max-width: 340px;
+      height: 0.85em;
+      margin-top: 10px;
+      background: rgba(190, 166, 127, 0.07);
+    }
+
+    .profile-entry.profile-loading .profile-gate-title::after,
+    .profile-entry.profile-loading .profile-gate-desc::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      transform: translateX(100%);
+      background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(210, 190, 155, 0.09),
+        transparent
+      );
+      animation: profileSkeleton 1.3s ease-in-out infinite;
+    }
+
+    @keyframes profileSkeleton {
+      to {
+        transform: translateX(-100%);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .profile-entry.profile-loading .profile-gate-title::after,
+      .profile-entry.profile-loading .profile-gate-desc::after {
+        animation: none;
+      }
+    }
+  </style>
 </head>
 <body>
   <main id="home" class="wrap">
@@ -32,11 +89,11 @@
       <p class="intro">مساحةٌ تُختبر فيها المعرفة، وتلتقي فيها دقّة الإجابة بسرعة البديهة؛ أسئلةٌ تُحرّك الفكر، وتحدياتٌ تمنح الاجتهاد أثره، ومنافسةٌ تُحسم بما يستحقّه كل إنجاز.</p>
     </header>
 
-    <section class="profile-entry">
+    <section class="profile-entry profile-loading" id="profileEntry" aria-busy="true">
       <a class="gate profile" href="#profile">
         <span class="num">01</span>
-        <strong id="profileGateTitle">أنشئ حسابك الشخصي</strong>
-        <span class="desc" id="profileGateDesc">مساحتك الخاصة في الساحة؛ ملفّك وهويتك وسجلّ إنجازاتك.</span>
+        <strong id="profileGateTitle" class="profile-gate-title" aria-label="الملف الشخصي"></strong>
+        <span class="desc profile-gate-desc" id="profileGateDesc" aria-hidden="true"></span>
         <span class="arr">↙</span>
       </a>
     </section>
@@ -82,3 +139,4 @@
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
+ 
