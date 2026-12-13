@@ -11,7 +11,18 @@ import { createSetupModule } from './modules/setup.js';
 
 const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
 
-const state = { user:null, profile:null, profileLoaded:false, roles:[], currentWeek:null, activeSection:null, activeExam:null, activeAttempt:null, activeChallenge:null, pointsLabel:'نقطة' };
+const state = {
+    user: null,
+    profile: null,
+    profileLoaded: false,
+    roles: [],
+    currentWeek: null,
+    activeSection: null,
+    activeExam: null,
+    activeAttempt: null,
+    activeChallenge: null,
+    pointsLabel: 'نقطة'
+};
 
 let updateCheckInProgress = false;
 let updateAvailable = false;
@@ -106,19 +117,36 @@ async function boot() {
             session = data.session;
         }
 
-        state.user = session.user;
-        await loadOwnProfile();
-        await loadStaff();
-        await loadCurrentWeek();
-        await loadSiteSettings();
-    } catch (e) {
-        console.error(e);
-
-        if (!state.profileLoaded) {
-            showProfileLoadError();
+        if (!session?.user) {
+            throw new Error('لم يتم إنشاء جلسة مستخدم.');
         }
 
-        notify('تعذّر الاتصال بالخدمة. تأكد من تفعيل Anonymous Sign-ins في إعدادات Supabase.', 'error');
+        state.user = session.user;
+
+        // تحميل الملف الشخصي أولًا.
+        await loadOwnProfile();
+
+        // إظهار الملف فور اكتمال تحميل بياناته.
+        render();
+
+        // تحميل بقية بيانات الموقع دون تعطيل الملف الشخصي.
+        await Promise.allSettled([
+            loadStaff(),
+            loadCurrentWeek(),
+            loadSiteSettings()
+        ]);
+
+    } catch (e) {
+        console.error('SMART EYE boot error:', e);
+
+        if (!state.user) {
+            showProfileLoadError();
+        } else {
+            notify(
+                'تم تسجيل الدخول، لكن تعذّر تحميل بعض بيانات الموقع. يمكنك المحاولة مجددًا.',
+                'error'
+            );
+        }
     }
 
     render();
@@ -126,6 +154,8 @@ async function boot() {
 
 async function loadOwnProfile() {
     if (!state.user) return;
+
+    state.profileLoaded = false;
 
     const { data, error } = await db.from('profiles')
         .select('*')
@@ -141,6 +171,7 @@ async function loadOwnProfile() {
 
 function showProfileLoadError() {
     const entry = $('profileEntry');
+
     if (entry) {
         entry.classList.remove('profile-loading');
         entry.setAttribute('aria-busy', 'false');
