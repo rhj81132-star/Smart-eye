@@ -1,5 +1,5 @@
 import { db } from '../supabase.js';
-// SMART EYE
+
 export function createProfileModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, updateHomeProfile, subjectMark } = ctx;
   const { state } = ctx;
@@ -165,7 +165,7 @@ export function createProfileModule(ctx) {
       return;
     }
 
-    const [hon, notes, ach, lb, shares, subjects, staffRoles, subjectAssignments] = await Promise.all([
+    const [hon, notes, ach, lb, shares, subjects, staffRoles, subjectAssignments, profileComments] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
       db.from('profile_notes').select('note_text,updated_at').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
@@ -175,8 +175,10 @@ export function createProfileModule(ctx) {
         : Promise.resolve({ data: [], error: null }),
       db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'),
       db.from('staff_roles').select('*').eq('user_id', id),
-      db.from('subject_question_setters').select('subject_id').eq('user_id', id)
+      db.from('subject_question_setters').select('subject_id').eq('user_id', id),
+      own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null })
     ]);
+    if (profileComments.error) throw profileComments.error;
 
     const rank = lb.data?.rank_number || 0;
     const noteUpdatedAt = notes.data?.updated_at ? new Date(notes.data.updated_at).getTime() : 0;
@@ -219,7 +221,6 @@ export function createProfileModule(ctx) {
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
             : `<img src="/owl.svg" alt="" class="avatar-default">`}
         </div>
-        ${note ? `<div class="profile-note-cloud" aria-label="ملاحظة الحساب"><p>${esc(note)}</p></div>` : ''}
         <div class="profile-identity-text">
           <h2>${esc(p.display_name)}</h2>
           <p><span class="rank">#${rank}</span></p>
@@ -264,27 +265,33 @@ export function createProfileModule(ctx) {
     `);
 
     body.innerHTML = `
+      ${profileCard}
       ${own ? panel(`
         <div class="profile-note-tools">
-          <div>
-            <strong>${note ? 'ملاحظتك الشخصية' : 'أضف ملاحظة'}</strong>
-            
-          </div>
-          <button class="action secondary" id="toggleProfileNote" type="button">${note ? 'تعديل الملاحظة' : 'إضافة ملاحظة'}</button>
+          <strong>${note ? 'ملاحظتك الشخصية' : 'إضافة ملاحظة قصيرة'}</strong>
+          <button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل' : 'إضافة'}</button>
         </div>
-        <form id="profileNoteForm" class="${note ? 'hidden' : ''}" style="margin-top:14px">
-          <div class="field">
-            <label for="profileNoteText">ملاحظتك</label>
-            <textarea id="profileNoteText" maxlength="60" rows="1" style="min-height:44px;resize:vertical" placeholder="اكتب ملاحظة قصيرة…">${esc(note)}</textarea>
+        ${note ? `<p class="profile-note-current">${esc(note)}</p>` : ''}
+        <form id="profileNoteForm" class="${note ? 'hidden' : ''}" style="margin-top:9px">
+          <div class="field profile-compact-field">
+            <textarea id="profileNoteText" maxlength="60" rows="1" placeholder="ملاحظة قصيرة…">${esc(note)}</textarea>
           </div>
-          <div class="page-tools">
-            <button class="action" type="submit">${note ? 'حفظ الملاحظة' : 'نشر الملاحظة'}</button>
-            ${note ? '<button class="action secondary" id="deleteProfileNote" type="button">حذف الملاحظة</button>' : ''}
+          <div class="page-tools profile-compact-tools">
+            <button class="action compact" type="submit">${note ? 'حفظ' : 'نشر'}</button>
+            ${note ? '<button class="action secondary compact" id="deleteProfileNote" type="button">حذف</button>' : ''}
           </div>
           <div class="notice" id="profileNoteNotice" aria-live="polite"></div>
         </form>
       `, 'soft') : ''}
-      ${profileCard}
+      ${own ? panel(`
+        <div class="profile-note-tools"><strong>رسالة إلى الإدارة</strong><span class="small muted">الردود تظهر لك وحدك.</span></div>
+        <form id="profileCommentForm" class="profile-comment-form">
+          <div class="field profile-compact-field"><textarea name="comment" rows="2" maxlength="3000" required placeholder="اكتب رسالتك أو استفسارك…"></textarea></div>
+          <div class="page-tools profile-compact-tools"><button class="action compact" type="submit">إرسال</button></div>
+          <div class="notice" data-comment-notice aria-live="polite"></div>
+        </form>
+        ${(profileComments.data || []).length ? `<div class="profile-comment-list">${profileComments.data.map(c => `<article class="profile-comment-item"><p>${esc(c.comment_text || '')}</p><span class="small dim">${c.created_at ? new Date(c.created_at).toLocaleString('ar') : ''}</span>${c.admin_reply ? `<div class="profile-admin-reply"><strong>رد الإدارة</strong><p>${esc(c.admin_reply)}</p><span class="small dim">${c.replied_at ? new Date(c.replied_at).toLocaleString('ar') : ''}</span></div>` : `<div class="small dim">بانتظار رد الإدارة.</div>`}</article>`).join('')}</div>` : '<p class="small muted">لا توجد رسائل سابقة.</p>'}
+      `, 'soft') : ''}
       ${own && shareRows.length ? panel(`
         <div class="row">
           <h3 class="panel-title">خصوصية الإنجازات</h3>
@@ -322,6 +329,25 @@ export function createProfileModule(ctx) {
     `;
 
     if (own) {
+      $('profileCommentForm').onsubmit = async e => {
+        e.preventDefault();
+        const form = e.currentTarget;
+        const button = form.querySelector('button[type="submit"]');
+        const notice = form.querySelector('[data-comment-notice]');
+        const comment = form.elements.comment.value.trim();
+        if (!comment) { notice.textContent = 'اكتب الرسالة أولًا.'; notice.className = 'notice error'; return; }
+        button.disabled = true;
+        try {
+          const { error } = await db.from('profile_comments').insert({ user_id: state.user.id, comment_text: comment });
+          if (error) throw error;
+          await renderProfile();
+          notify('تم إرسال رسالتك إلى الإدارة.', 'success');
+        } catch (err) {
+          notice.textContent = err.message || 'تعذّر إرسال الرسالة.';
+          notice.className = 'notice error';
+          button.disabled = false;
+        }
+      };
       $('toggleProfileNote').onclick = () => $('profileNoteForm').classList.toggle('hidden');
       $('profileNoteForm').onsubmit = async (e) => {
         e.preventDefault();
