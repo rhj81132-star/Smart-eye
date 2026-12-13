@@ -1,7 +1,7 @@
 import { db } from '../supabase.js';
 import { groups, groupNames } from '../data.js';
 import { switchCurrentWeek } from '../services/week-cycle.js';
-// SMART EYE
+
 export function createAdminModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel, updateHomeProfile, updateHomeAdminGate } = ctx;
   const { state } = ctx;
@@ -15,11 +15,12 @@ export function createAdminModule(ctx) {
   const weekLabel = (value) => {
     if (typeof value === 'string' && value.trim() && !/^\d+$/.test(value.trim())) {
       const label = value.trim();
+      if (/[0-9٠-٩]/.test(label)) return 'الأسبوع غير المحدد';
       return label.startsWith('الأسبوع') ? label : `الأسبوع ${label}`;
     }
     const n = Number(value || 1);
-    const names = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر','الثالث عشر','الرابع عشر','الخامس عشر','السادس عشر','السابع عشر','الثامن عشر','التاسع عشر','العشرون'];
-    return `الأسبوع ${names[n - 1] || n}`;
+    const names = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر','الثالث عشر','الرابع عشر','الخامس عشر','السادس عشر','السابع عشر','الثامن عشر','التاسع عشر','العشرون','الحادي والعشرون','الثاني والعشرون','الثالث والعشرون','الرابع والعشرون','الخامس والعشرون','السادس والعشرون','السابع والعشرون','الثامن والعشرون','التاسع والعشرون','الثلاثون'];
+    return names[n - 1] ? `الأسبوع ${names[n - 1]}` : 'الأسبوع غير المحدد';
   };
 let loginMessage = '';
 let loginError = false;
@@ -109,7 +110,7 @@ async function renderAdmins() {
     const { data: cycle, error: cycleError } = await db.from('site_week_cycle').select('current_week_number,prep_week_number').eq('id',1).maybeSingle();
     if (cycleError) throw new Error(`تعذّر تحميل دورة الأسبوع: ${cycleError.message}`);
     adminWeekCycle = { current_week_number: Number(cycle?.current_week_number || state.currentWeek || 1), prep_week_number: Number(cycle?.prep_week_number || Number(cycle?.current_week_number || state.currentWeek || 1) + 1) };
-    const ownerTabs = ['الرئيسية', 'الاختبارات', 'إعدادات النشر', 'التحديات', 'المحتويات', 'المستخدمون', 'الصلاحيات', 'تعليقات الحسابات', 'المتصدرون', 'الإحصائيات', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'];
+    const ownerTabs = ['الرئيسية', 'الاختبارات', 'إعدادات النشر', 'التحديات', 'المحتويات', 'الأرشيف', 'المستخدمون', 'الصلاحيات', 'تعليقات الحسابات', 'المتصدرون', 'الإحصائيات', 'التقارير', 'سجل العمليات', 'إعدادات الموقع'];
     // المشرف يرى كل أقسام الإدارة عدا إدارة الصلاحيات، ومسؤول المادة يرى المحتويات والاختبارات المقيّدة بمواده.
     const tabs = owner ? ownerTabs : supervisor ? ownerTabs.filter(x => x !== 'الصلاحيات') : setter ? ['المحتويات', 'الاختبارات'] : [];
     body.innerHTML = `<section class="panel"><div class="row"><div><div class="eyebrow">SMART EYE / CONTROL</div><h3 class="panel-title" style="margin:7px 0 0">مساحة الإدارة</h3></div><span class="pill">${owner ? 'المالكة' : supervisor ? 'مشرف' : 'مُعدّ أسئلة المادة'}</span></div><p class="small muted">تظهر هنا الأدوات المسموح بها لحسابك فقط.</p><div class="admin-week-switch" role="tablist" aria-label="مساحة إدارة الأسبوع"><button type="button" data-admin-week="current" class="${adminWeekMode==='current'?'active':''}"><span>الحالي</span><small>${weekLabel(adminWeekCycle.current_week_number)}</small></button><button type="button" data-admin-week="prep" class="${adminWeekMode==='prep'?'active':''}"><span>القادم</span><small>${weekLabel(adminWeekCycle.prep_week_number)}</small></button></div><div class="admin-week-context">أنتِ تديرين الآن: <strong>${activeAdminWeekLabel()} — ${weekLabel(activeAdminWeek())}</strong></div><div class="admin-nav">${tabs.map((x, i) => `<button data-admin-tab="${i}">${x}</button>`).join('')}</div><div id="adminTabBody"></div></section>`;
@@ -135,6 +136,8 @@ async function runAdminTab(tab) {
         return renderAdminChallenges();
     if (tab === 'المحتويات')
         return renderAdminContent();
+    if (tab === 'الأرشيف')
+        return renderAdminArchive();
     if (tab === 'المستخدمون')
         return renderAdminUsers(false);
     if (tab === 'الصلاحيات')
@@ -318,6 +321,7 @@ async function renderChallengeReviews(challengeId) {
             return; const { error } = await db.rpc('smart_eye_release_challenge_results', { p_challenge_id: challengeId }); if (error)
             throw error; notify('تم إعلان النتائج.', 'success'); await renderChallengeReviews(challengeId); };
 }
+
 async function renderAdminUsers(permissionMode) {
     const host = $('adminTabBody');
     host.innerHTML = '<div class="loading">جارٍ تحميل دليل المستخدمين…</div>';
@@ -376,8 +380,8 @@ function userAdminCard(u, subjects, permissionMode) {
     return `<article class="item-card" data-user-card data-user-name="${esc((u.display_name || '').toLowerCase())}">
       <div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${u.account_created_at ? new Date(u.account_created_at).toLocaleDateString('ar') : '—'}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>
       ${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الصلاحيات (يمكن الجمع بين أكثر من دور)</label><div class="stack"><label class="checkline"><input type="checkbox" name="staffRole" value="supervisor" ${roles.has('supervisor') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مشرف</label><label class="checkline"><input type="checkbox" name="staffRole" value="question_setter" ${roles.has('question_setter') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مسؤول مواد</label><label class="checkline"><input type="checkbox" name="staffRole" value="owner" ${roles.has('owner') ? 'checked' : ''} disabled> مالكة</label></div></div><div class="field"><label>المواد المسندة — يمكن اختيار أكثر من مادة</label><select name="staffSubjects" multiple size="${Math.min(Math.max(subjects.length, 3), 7)}" ${locked ? 'disabled' : ''}>${subjects.map(s => `<option value="${s.id}" ${assigned.has(s.id) ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select><p class="small dim">تُطبّق صلاحية مسؤول المواد على المواد المحددة فقط، في الاختبارات والمحتويات.</p></div></div><button class="action" data-role-save="${u.user_id}" ${locked ? 'disabled' : ''}>حفظ الصلاحيات والمواد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${locked ? 'disabled' : ''}>حذف الحساب</button>`}</article>`;
-}
-
+                      }
+  
 async function renderAdminProfileComments() {
     const host = $('adminTabBody');
     host.innerHTML = '<div class="loading">جارٍ تحميل تعليقات الحسابات…</div>';
@@ -725,6 +729,11 @@ async function renderPublishingSettings() {
     host.innerHTML=`<div class="panel soft"><h3 class="panel-title">إعدادات النشر والظهور الفعلي</h3><p class="small muted">هذه الصفحة تجمع حالة نشر الاختبارات والمحتويات والتحديات في مكان واحد. تحرير الأسئلة والمحتوى يبقى في أقسامه.</p></div>${section('نشر الاختبارات',exams,'exam')}${section('نشر المحتويات',items,'content')}${section('نشر التحديات',challenges,'challenge')}`;
 }
 
+async function renderAdminArchive() {
+    const host = $('adminTabBody');
+    host.innerHTML = `<section class="panel"><div class="eyebrow">ARCHIVE</div><h3 class="panel-title" style="margin-top:8px">إدارة الأرشيف</h3><p class="small muted">سيبدأ الأرشيف بعد الأسبوع الأول. لا توجد عناصر مضافة هنا حاليًا.</p></section>`;
+}
+
 async function renderAdminAudit() { const host = $('adminTabBody'); const { data, error } = await db.from('audit_logs').select('*').order('occurred_at', { ascending: false }).limit(100); if (error)
     throw error; host.innerHTML = panel(`<h3 class="panel-title">سجل العمليات — آخر 100 عملية</h3>${(data || []).map(x => `<div class="achievement"><div><strong>${esc(x.action)} · ${esc(x.table_name)}</strong><div class="small dim">${esc(x.record_id || '')} · ${x.actor_id === state.user.id ? 'بواسطتك' : esc(x.actor_id || 'النظام')}</div></div><span class="small dim">${new Date(x.occurred_at).toLocaleString('ar')}</span></div>`).join('') || empty('لا توجد عمليات مسجلة.')}`); }
 
@@ -745,10 +754,10 @@ async function renderSiteSettings() {
     <form id="weekCycleForm"><div class="split"><div class="field"><label>الأسبوع الحالي المنشور</label><input id="currentWeekInput" type="text" required value="${weekLabel(current)}"></div><div class="field"><label>أسبوع التحضير القادم</label><input id="prepWeekInput" type="text" required value="${weekLabel(prep)}"></div></div><div class="page-tools"><button class="action" type="submit">حفظ الأسبوعين</button><button class="action secondary" type="button" id="publishPrepWeek">اعتماد أسبوع التحضير كحالي</button></div><div class="notice" id="weekCycleNotice"></div></form>
     <div class="stat-grid" style="margin-top:16px"><div class="stat"><b>${weekLabel(current)}</b><span>الحالي — ظاهر للزوار</span></div><div class="stat"><b>${weekLabel(prep)}</b><span>التحضير — غير منشور</span></div></div></div>`;
     $('pointsLabelForm').onsubmit = async e => { e.preventDefault(); const b=e.submitter;b.disabled=true;try{const v=$('pointsLabelInput').value.trim();if(!v)throw new Error('اكتبي اسمًا صالحًا.');const {error}=await db.from('site_settings').upsert({setting_key:'points_label',setting_value:v,updated_by:state.user.id},{onConflict:'setting_key'});if(error)throw error;state.pointsLabel=v;$('pointsLabelNotice').textContent='تم حفظ الاسم.';$('pointsLabelNotice').className='notice success';}catch(err){$('pointsLabelNotice').textContent=err.message;$('pointsLabelNotice').className='notice error';}finally{b.disabled=false;}};
-    $('weekCycleForm').onsubmit = async e => { e.preventDefault(); const b=e.submitter;b.disabled=true;try{const c=parseWeekNumber($('currentWeekInput').value),p=parseWeekNumber($('prepWeekInput').value);if(!Number.isInteger(c)||c<1||!Number.isInteger(p)||p<1)throw new Error('اكتبي اسمَي أسبوع صحيحين.');if(c!==current){const {data:old,error:oe}=await db.from('site_weeks').select('week_number').eq('status','current').maybeSingle();if(oe)throw oe;await switchCurrentWeek(db,{nextWeekNumber:c,currentWeek:old,userId:state.user.id});}const {error}=await db.from('site_week_cycle').upsert({id:1,current_week_number:c,prep_week_number:p,updated_by:state.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error)throw error;state.currentWeek=c;adminWeekCycle={current_week_number:c,prep_week_number:p};syncAdminWeekHeader();$('weekCycleNotice').textContent='حُفظ الأسبوع الحالي وأسبوع التحضير كلٌّ على حدة. سيظهر الأسبوع الحالي للزوار، ويبقى القادم للتحضير.';$('weekCycleNotice').className='notice success';}catch(err){$('weekCycleNotice').textContent=err.message;$('weekCycleNotice').className='notice error';}finally{b.disabled=false;}};
-    $('publishPrepWeek').onclick=async()=>{if(!confirm(`اعتماد ${weekLabel(prep)} أسبوعًا حاليًا؟ سيصبح الأسبوع الحالي السابق مؤرشفًا.`))return;const b=$('publishPrepWeek');b.disabled=true;try{const {data:old,error:oe}=await db.from('site_weeks').select('week_number').eq('status','current').maybeSingle();if(oe)throw oe;if(prep!==current) await switchCurrentWeek(db,{nextWeekNumber:prep,currentWeek:old,userId:state.user.id});const nextPrep=prep+1;const {error}=await db.from('site_week_cycle').upsert({id:1,current_week_number:prep,prep_week_number:nextPrep,updated_by:state.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error)throw error;state.currentWeek=prep;adminWeekCycle={current_week_number:prep,prep_week_number:nextPrep};syncAdminWeekHeader();await renderSiteSettings();notify('نُشر أسبوع التحضير وأُنشئ الأسبوع التالي للتحضير.','success');}catch(err){$('weekCycleNotice').textContent=err.message;$('weekCycleNotice').className='notice error';b.disabled=false;}};
+    $('weekCycleForm').onsubmit = async e => { e.preventDefault(); const b=e.submitter;b.disabled=true;try{const c=parseWeekNumber($('currentWeekInput').value),p=parseWeekNumber($('prepWeekInput').value);if(!Number.isInteger(c)||c<1||!Number.isInteger(p)||p<1)throw new Error('اكتبي اسمَي أسبوع صحيحين.');if(c!==current){const {data:old,error:oe}=await db.from('site_weeks').select('week_number').eq('status','current').maybeSingle();if(oe)throw oe;await switchCurrentWeek(db,{nextWeekNumber:c,currentWeek:old,userId:state.user.id});}const {error}=await db.from('site_week_cycle').upsert({id:1,current_week_number:c,prep_week_number:p,updated_by:state.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error)throw error;state.currentWeek=c;adminWeekCycle={current_week_number:c,prep_week_number:p};syncAdminWeekHeader();window.dispatchEvent(new CustomEvent('smart-eye-week-updated',{detail:{week_number:c}}));$('weekCycleNotice').textContent='حُفظ الأسبوع الحالي وأسبوع التحضير كلٌّ على حدة. سيظهر الأسبوع الحالي للزوار، ويبقى القادم للتحضير.';$('weekCycleNotice').className='notice success';}catch(err){$('weekCycleNotice').textContent=err.message;$('weekCycleNotice').className='notice error';}finally{b.disabled=false;}};
+    $('publishPrepWeek').onclick=async()=>{if(!confirm(`اعتماد ${weekLabel(prep)} أسبوعًا حاليًا؟ سيصبح الأسبوع الحالي السابق مؤرشفًا.`))return;const b=$('publishPrepWeek');b.disabled=true;try{const {data:old,error:oe}=await db.from('site_weeks').select('week_number').eq('status','current').maybeSingle();if(oe)throw oe;if(prep!==current) await switchCurrentWeek(db,{nextWeekNumber:prep,currentWeek:old,userId:state.user.id});const nextPrep=prep+1;const {error}=await db.from('site_week_cycle').upsert({id:1,current_week_number:prep,prep_week_number:nextPrep,updated_by:state.user.id,updated_at:new Date().toISOString()},{onConflict:'id'});if(error)throw error;state.currentWeek=prep;adminWeekCycle={current_week_number:prep,prep_week_number:nextPrep};syncAdminWeekHeader();window.dispatchEvent(new CustomEvent('smart-eye-week-updated',{detail:{week_number:prep}}));await renderSiteSettings();notify('نُشر أسبوع التحضير وأُنشئ الأسبوع التالي للتحضير.','success');}catch(err){$('weekCycleNotice').textContent=err.message;$('weekCycleNotice').className='notice error';b.disabled=false;}};
 }
 
 
-  return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminProfileComments, renderAdminExams, renderAdminLeaders, renderAdminStatistics, renderPublishingSettings, renderAdminReports, renderAdminAudit, renderSiteSettings };
-}
+  return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminProfileComments, renderAdminExams, renderAdminLeaders, renderAdminStatistics, renderPublishingSettings, renderAdminReports, renderAdminAudit, renderAdminArchive, renderSiteSettings };
+          }
