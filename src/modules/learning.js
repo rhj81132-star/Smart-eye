@@ -4,6 +4,11 @@ import { groups, groupNames } from '../data.js';
 export function createLearningModule(ctx) {
   const { $, esc, panel, empty, formatPoints, notify, subjectMark, subjectLabel } = ctx;
   const { state } = ctx;
+function challengeMiniMedal(kind, size=15) {
+  const shapes={rosette:'<path d="M12 2.8 14.1 5l3-.1.8 2.9 2.5 1.7-1.2 2.8 1.2 2.8-2.5 1.7-.8 2.9-3-.1-2.1 2.2-2.1-2.2-3 .1-.8-2.9-2.5-1.7 1.2-2.8-1.2-2.8 2.5-1.7.8-2.9 3 .1Z"/><circle cx="12" cy="12" r="3.2"/>',laurel:'<path d="M8 20C3 15 3 8 7 4c3 3 4 7 2 11M16 20c5-5 5-12 1-16-3 3-4 7-2 11M8 20l4-5 4 5"/><path d="M7 8l3 2m-2 4 3 1m6-7-3 2m2 4-3 1"/>',diamond:'<path d="m12 2.8 8 8.2-8 10.2L4 11l8-8.2Z"/><path d="M4 11h16M8 6l4 15 4-15"/>',crown:'<path d="m3 7 4.5 4L12 4l4.5 7L21 7l-2 12H5L3 7Z"/><path d="M6 16h12"/>',star:'<path d="m12 2.5 2.7 6.1 6.6.6-5 4.4 1.5 6.5-5.8-3.4-5.8 3.4 1.5-6.5-5-4.4 6.6-.6L12 2.5Z"/>'};
+  const path=shapes[kind]||shapes.laurel;
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" class="engraved-medal" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
+}
   function weekLabel(value) {
     const names = ['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر','الحادي عشر','الثاني عشر','الثالث عشر','الرابع عشر','الخامس عشر','السادس عشر','السابع عشر','الثامن عشر','التاسع عشر','العشرون','الحادي والعشرون','الثاني والعشرون','الثالث والعشرون','الرابع والعشرون','الخامس والعشرون','السادس والعشرون','السابع والعشرون','الثامن والعشرون','التاسع والعشرون','الثلاثون'];
     const n = Number(value);
@@ -23,10 +28,10 @@ async function renderReleasedResults(host, challengeId) {
     if (!ids.length) { host.innerHTML = empty('لا توجد نتائج منشورة.'); return; }
     const [{ data: results, error: re }, { data: profiles, error: pe }, { data: medalSetting, error: medalError }] = await Promise.all([db.from('challenge_results').select('submission_id,points_awarded,place_number').in('submission_id', ids).order('place_number'), db.from('profiles').select('id,display_name').in('id', [...new Set(submissions.map(x => x.user_id))]), db.from('site_public_settings').select('setting_value').eq('setting_key','challenge_medal').maybeSingle()]);
     if (re) throw re; if (pe) throw pe; if (medalError) throw medalError;
-    const challengeMedal = String(medalSetting.data?.setting_value || '🏅').replace(/^"|"$/g,'');
+    const challengeMedal = challengeMiniMedal(String(medalSetting.data?.setting_value || 'laurel'));
     const names = new Map((profiles || []).map(x => [x.id, x.display_name]));
     const answers = new Map((submissions || []).map(x => [x.id, x]));
-    host.innerHTML = `<section class="results-panel"><div class="eyebrow">النتائج والتتويج</div>${(results || []).map(r => { const a=answers.get(r.submission_id); return `<article class="result-row"><div><span class="result-place">${r.place_number === 1 ? 'الأول' : r.place_number === 2 ? 'الثاني' : r.place_number === 3 ? 'الثالث' : `المركز ${r.place_number}`}</span><strong>${r.place_number <= 5 ? `${esc(challengeMedal)} ` : ''}${esc(names.get(a?.user_id) || 'مشارك')}</strong><p class="small muted">${esc(a?.answer_text || '')}</p></div><span class="score">${Number(r.points_awarded).toLocaleString('en-US')}</span></article>`; }).join('')}</section>`;
+    host.innerHTML = `<section class="results-panel"><div class="eyebrow">النتائج والتتويج</div>${(results || []).map(r => { const a=answers.get(r.submission_id); return `<article class="result-row"><div><span class="result-place">${r.place_number === 1 ? 'الأول' : r.place_number === 2 ? 'الثاني' : r.place_number === 3 ? 'الثالث' : `المركز ${r.place_number}`}</span><strong>${r.place_number <= 5 ? `${challengeMedal} ` : ''}${esc(names.get(a?.user_id) || 'مشارك')}</strong><p class="small muted">${esc(a?.answer_text || '')}</p></div><span class="score">${Number(r.points_awarded).toLocaleString('en-US')}</span></article>`; }).join('')}</section>`;
 }
 
 async function renderArchive() {
@@ -85,6 +90,18 @@ async function renderQuestions(weekParam) { const body = $('pageBody'); const we
 async function startExam(examId) {
     const { data: exam, error: examError } = await db.from('weekly_exams').select('*').eq('id', examId).single();
     if (examError) throw examError;
+    const [{ data: assignedForExam, error: assignedErr }, { data: examQuestionSubjects, error: subjectsErr }] = await Promise.all([
+      ((state.roles.includes('question_setter') && !state.roles.includes('owner') && !state.roles.includes('supervisor')) ? db.from('subject_question_setters').select('subject_id').eq('user_id',state.user.id) : Promise.resolve({data:[],error:null})),
+      db.from('exam_questions').select('subject_id').eq('exam_id',examId)
+    ]);
+    if (assignedErr) throw assignedErr;
+    if (subjectsErr) throw subjectsErr;
+    const managed = new Set((assignedForExam || []).map(x=>x.subject_id));
+    const examSubjects = [...new Set((examQuestionSubjects || []).map(x=>x.subject_id))];
+    if (examSubjects.length && examSubjects.every(id=>managed.has(id))) {
+      notify('هذا الاختبار يخص مادة/مواد مسندة إليك إداريًا؛ لا تُسجّل لك محاولة فيه.','error');
+      return;
+    }
     const { data: ownAttempt, error: ownError } = await db.from('exam_attempts').select('*').eq('exam_id', examId).eq('user_id', state.user.id).maybeSingle();
     if (ownError) throw ownError;
 
@@ -136,19 +153,23 @@ async function startExam(examId) {
 
 async function renderExamForm() {
     const body = $('pageBody');
-    const [{ data: qs, error: qe }, { data: ss, error: se }, { data: answers, error: ae }] = await Promise.all([db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order)').eq('exam_id', state.activeExam.id).order('sort_order'), db.from('subjects').select('id,name_ar').eq('is_active', true), db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', state.activeAttempt.id)]);
-    if (qe)
-        throw qe;
+    const [{ data: allQuestions, error: qe }, { data: ss, error: se }, { data: answers, error: ae }, { data: assignedRows, error: assignedError }] = await Promise.all([db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order)').eq('exam_id', state.activeExam.id).order('sort_order'), db.from('subjects').select('id,name_ar').eq('is_active', true), db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', state.activeAttempt.id), ((state.roles.includes('question_setter') && !state.roles.includes('owner') && !state.roles.includes('supervisor')) ? db.from('subject_question_setters').select('subject_id').eq('user_id',state.user.id) : Promise.resolve({data:[],error:null}))]);
+    if (qe) throw qe;
+    if (assignedError) throw assignedError;
+    const assignedSubjectIds = new Set((assignedRows || []).map(x=>x.subject_id));
+    const blockedQuestions = (allQuestions || []).filter(q=>assignedSubjectIds.has(q.subject_id));
+    const qs = (allQuestions || []).filter(q=>!assignedSubjectIds.has(q.subject_id));
     if (se)
         throw se;
     if (ae)
         throw ae;
+    if (!qs.length && blockedQuestions.length) { body.innerHTML = '<div class="notice">هذا الاختبار يخص مواد مسندة إليك إداريًا بالكامل؛ لا تُسجّل لك محاولة فيه.</div>'; return; }
     const ans = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
     const sm = new Map((ss || []).map(s => [s.id, s.name_ar]));
     const attemptDeadline = new Date(state.activeAttempt.started_at).getTime() + Number(state.activeExam.duration_minutes || 0) * 60000;
     const effectiveDeadline = Math.min(attemptDeadline || Infinity, new Date(state.activeExam.closes_at).getTime());
     let timer = Math.max(0, Math.floor((effectiveDeadline - Date.now()) / 1000));
-    body.innerHTML = `<div class="panel"><div class="row"><div><div class="eyebrow">${groupNames[state.activeExam.group_key]}</div><h3 class="panel-title">${esc(state.activeExam.title)}</h3></div><span class="pill" id="examClock">${Math.floor(timer / 60)}:${String(timer % 60).padStart(2, '0')}</span></div><p class="small dim">تُحفظ إجاباتك تلقائيًا. يمكنك التنقل داخل الاختبار قبل التسليم.</p><div id="examQuestions">${(qs || []).map((q, i) => `<article class="question"><div class="eyebrow">${subjectMark(q.subject_id,16)} ${esc(sm.get(q.subject_id) || '')} · ${Number(q.points)} درجة</div><h4>${i + 1}. ${esc(q.question_text)}</h4>${q.image_path ? `<a class="question-image-link" href="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" target="_blank" rel="noopener"><img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال ${i+1}" loading="lazy"></a>` : ''}${(q.question_options || []).sort((x, y) => x.sort_order - y.sort_order).map(o => `<label class="option"><input type="radio" name="q_${q.id}" value="${o.id}" ${ans.get(q.id) === o.id ? 'checked' : ''}><span>${esc(o.option_text)}</span></label>`).join('')}</article>`).join('')}</div><div class="page-tools"><button class="action" id="submitExam">تسليم الاختبار</button><button class="action danger" id="abandonExam">خروج وإلغاء المشاركة</button></div><div class="notice" id="examNotice" aria-live="polite"></div></div>`;
+    body.innerHTML = `<div class="panel"><div class="row"><div><div class="eyebrow">${groupNames[state.activeExam.group_key]}</div><h3 class="panel-title">${esc(state.activeExam.title)}</h3></div><span class="pill" id="examClock">${Math.floor(timer / 60)}:${String(timer % 60).padStart(2, '0')}</span></div><p class="small dim">تُحفظ إجاباتك تلقائيًا. يمكنك التنقل داخل الاختبار قبل التسليم.</p>${blockedQuestions.length ? `<div class="notice">تم استبعاد أسئلة المواد المسندة إليك إداريًا؛ لا يمكنك الإجابة عن مادّتك أو احتساب مشاركة فيها.</div>` : ''}<div id="examQuestions">${(qs || []).map((q, i) => `<article class="question"><div class="eyebrow">${subjectMark(q.subject_id,16)} ${esc(sm.get(q.subject_id) || '')} · ${Number(q.points)} درجة</div><h4>${i + 1}. ${esc(q.question_text)}</h4>${q.image_path ? `<a class="question-image-link" href="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" target="_blank" rel="noopener"><img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال ${i+1}" loading="lazy"></a>` : ''}${(q.question_options || []).sort((x, y) => x.sort_order - y.sort_order).map(o => `<label class="option"><input type="radio" name="q_${q.id}" value="${o.id}" ${ans.get(q.id) === o.id ? 'checked' : ''}><span>${esc(o.option_text)}</span></label>`).join('')}</article>`).join('')}</div><div class="page-tools"><button class="action" id="submitExam">تسليم الاختبار</button><button class="action danger" id="abandonExam">خروج وإلغاء المشاركة</button></div><div class="notice" id="examNotice" aria-live="polite"></div></div>`;
     body.querySelectorAll('input[type=radio]').forEach(r => r.addEventListener('change', () => saveExamAnswer(r.name.slice(2), r.value)));
     $('submitExam').onclick = submitExam;
     $('abandonExam').onclick = abandonExam;
@@ -195,12 +216,15 @@ catch (e) {
 async function renderImmediateExamResult(exam, attempt, finalScore, auto = false) {
     const body = $('pageBody');
     body.innerHTML = '<div class="loading">جارٍ إعداد نتيجتك والتصحيح…</div>';
-    const [{ data: questions, error: qe }, { data: answers, error: ae }, { data: subjects, error: se }] = await Promise.all([
+    const [{ data: allQuestions, error: qe }, { data: answers, error: ae }, { data: subjects, error: se }, { data: assignedRows, error: assignedError }] = await Promise.all([
         db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order),question_answer_keys(correct_option_id,explanation)').eq('exam_id', exam.id).order('sort_order'),
         db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', attempt.attempt_id),
-        db.from('subjects').select('id,name_ar').eq('is_active', true)
+        db.from('subjects').select('id,name_ar').eq('is_active', true),
+        ((state.roles.includes('question_setter') && !state.roles.includes('owner') && !state.roles.includes('supervisor')) ? db.from('subject_question_setters').select('subject_id').eq('user_id',state.user.id) : Promise.resolve({data:[],error:null}))
     ]);
-    if (qe) throw qe; if (ae) throw ae; if (se) throw se;
+    if (qe) throw qe; if (ae) throw ae; if (se) throw se; if (assignedError) throw assignedError;
+    const assignedSubjectIds = new Set((assignedRows || []).map(x=>x.subject_id));
+    const questions = (allQuestions || []).filter(q=>!assignedSubjectIds.has(q.subject_id));
     const selected = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
     const subjectNames = new Map((subjects || []).map(x => [x.id, x.name_ar]));
     const rows = (questions || []).map((q, i) => {
@@ -304,5 +328,4 @@ async function reviewExam(examId) { const body = $('pageBody'); const [{ data: e
 
   return { renderContent, renderChallenges, openChallenge, renderQuestions, renderArchive, startExam, renderExamForm, saveExamAnswer, submitExam, abandonExam, reviewExam, reviewAttempt };
 }
- 
  
