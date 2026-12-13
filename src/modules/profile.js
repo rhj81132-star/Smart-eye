@@ -165,15 +165,11 @@ export function createProfileModule(ctx) {
       return;
     }
 
-    const [hon, notes, ach, lb, shares, subjects, profileComments] = await Promise.all([
+    const [hon, notes, ach, lb, profileComments] = await Promise.all([
       db.from('user_honorary_roles').select('label').eq('user_id', id).maybeSingle(),
       db.from('profile_notes').select('note_text,updated_at').eq('user_id', id).maybeSingle(),
       db.from('profile_achievements').select('*').eq('user_id', id).order('achieved_at', { ascending: false }),
       db.from('leaderboard').select('rank_number,total_points').eq('user_id', id).maybeSingle(),
-      own
-        ? db.from('exam_achievement_shares').select('attempt_id,subject_id,show_on_profile,show_on_leaderboard').order('subject_id')
-        : Promise.resolve({ data: [], error: null }),
-      db.from('subjects').select('id,name_ar').eq('is_active', true).order('sort_order'),
       own ? db.from('profile_comments').select('id,comment_text,admin_reply,created_at,replied_at').eq('user_id', id).order('created_at', { ascending: false }).limit(30) : Promise.resolve({ data: [], error: null })
     ]);
     // غياب جدول الرسائل لا يمنع فتح الملف الشخصي؛ تظهر الرسائل فارغة ويظل الملف متاحًا.
@@ -192,8 +188,6 @@ export function createProfileModule(ctx) {
     }
     const honor = hon.data?.label || '';
     const achievements = ach.data || [];
-    const shareRows = shares.data || [];
-    const subjectRows = subjects.data || [];
     // الملف يعرض الهويات الشرفية التي أضافها المستخدم/الإدارة يدويًا فقط؛
     // أدوار الصلاحيات (مثل مسؤول المادة) ليست هويات شخصية ولا تُعرض هنا.
     const identities = [hon.data?.label].filter(Boolean);
@@ -279,23 +273,6 @@ export function createProfileModule(ctx) {
         </form>
         ${(profileComments.data || []).length ? `<div class="profile-comment-list">${profileComments.data.map(c => `<article class="profile-comment-item"><p>${esc(c.comment_text || '')}</p><span class="small dim">${c.created_at ? new Date(c.created_at).toLocaleString('ar') : ''}</span>${c.admin_reply ? `<div class="profile-admin-reply"><strong>رد الإدارة</strong><p>${esc(c.admin_reply)}</p><span class="small dim">${c.replied_at ? new Date(c.replied_at).toLocaleString('ar') : ''}</span></div>` : `<div class="small dim">بانتظار الرد.</div>`}</article>`).join('')}</div>` : '<p class="small muted profile-no-comments">لا توجد استفسارات سابقة.</p>'}
       `, 'soft profile-action-panel') : ''}
-      ${own && shareRows.length ? panel(`
-        <div class="row">
-          <h3 class="panel-title">خصوصية الإنجازات</h3>
-          <span class="eyebrow">تحكم بالظهور</span>
-        </div>
-        <p class="small muted">اختاري ما يظهر في ملفك الشخصي وما يمكن عرضه بجانب اسمك في لوحة الصدارة.</p>
-        ${shareRows.map(sh => {
-          const sub = subjectRows.find(x => x.id === sh.subject_id);
-          return `
-            <div class="share-row">
-              <div>${subjectMark(sh.subject_id, 17)} <strong>${esc(sub?.name_ar || sh.subject_id)}</strong></div>
-              <label class="checkline"><input type="checkbox" data-share-profile="${sh.attempt_id}::${sh.subject_id}" ${sh.show_on_profile ? 'checked' : ''}> الملف</label>
-              <label class="checkline"><input type="checkbox" data-share-board="${sh.attempt_id}::${sh.subject_id}" ${sh.show_on_leaderboard ? 'checked' : ''}> الصدارة</label>
-            </div>
-          `;
-        }).join('')}
-      `, 'soft') : ''}
       <section class="panel">
         <div class="row">
           <h3 class="panel-title">السِجلّ</h3>
@@ -307,6 +284,7 @@ export function createProfileModule(ctx) {
                 <div>
                   <strong>${a.subject_id ? subjectMark(a.subject_id, 16) : ''} ${esc(a.title)}</strong>
                   <div class="small dim">${esc(a.subtitle || '')}${a.achievement_type === 'challenge' ? ' · تحدٍ' : ''}</div>
+                  ${a.achievement_type === 'exam' && own ? `<button type="button" class="action secondary compact" data-review-attempt="${esc(a.source_id)}">عرض إجاباتي</button><button type="button" class="action secondary compact" data-remove-exam-achievement="${esc(a.source_id)}::${esc(a.subject_id)}">حذف من السجل</button>` : ''}
                 </div>
                 <span class="score">${Number(a.score).toLocaleString('en-US')} / ${Number(a.max_score).toLocaleString('en-US')}</span>
               </div>
@@ -413,38 +391,20 @@ export function createProfileModule(ctx) {
         initialUrl: avatarUrl || '/owl.svg'
       });
 
-      body.querySelectorAll('[data-share-profile]').forEach(el => {
-        el.onchange = async () => {
-          const [attempt_id, subject_id] = el.dataset.shareProfile.split('::');
-          el.disabled = true;
-          const { error } = await db.from('exam_achievement_shares').update({
-            show_on_profile: el.checked,
-            updated_at: new Date().toISOString()
-          }).eq('attempt_id', attempt_id).eq('subject_id', subject_id);
-          if (error) {
-            el.checked = !el.checked;
-            notify(error.message, 'error');
-          } else {
-            notify('حُدّثت خصوصية الإنجاز.', 'success');
-          }
-          el.disabled = false;
-        };
+      body.querySelectorAll('[data-review-attempt]').forEach(card => {
+        const openReview = event => { if (event.target.closest('[data-remove-exam-achievement]')) return; window.dispatchEvent(new CustomEvent('smart-eye-review-attempt', { detail: { attemptId: card.dataset.reviewAttempt } })); };
+        card.onclick = openReview;
+        card.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openReview(event); } };
       });
-      body.querySelectorAll('[data-share-board]').forEach(el => {
-        el.onchange = async () => {
-          const [attempt_id, subject_id] = el.dataset.shareBoard.split('::');
-          el.disabled = true;
-          const { error } = await db.from('exam_achievement_shares').update({
-            show_on_leaderboard: el.checked,
-            updated_at: new Date().toISOString()
-          }).eq('attempt_id', attempt_id).eq('subject_id', subject_id);
-          if (error) {
-            el.checked = !el.checked;
-            notify(error.message, 'error');
-          } else {
-            notify('حُدّثت خصوصية الإنجاز.', 'success');
-          }
-          el.disabled = false;
+      body.querySelectorAll('[data-remove-exam-achievement]').forEach(button => {
+        button.onclick = async () => {
+          if (!confirm('حذف هذا الإنجاز من سجلك؟ لن تُحذف نتيجة الاختبار الأصلية.')) return;
+          const [attempt_id, subject_id] = button.dataset.removeExamAchievement.split('::');
+          button.disabled = true;
+          const { error } = await db.from('exam_achievement_shares').delete().eq('attempt_id', attempt_id).eq('subject_id', subject_id);
+          if (error) { button.disabled = false; notify(error.message, 'error'); return; }
+          notify('حُذف الإنجاز من السجل.', 'success');
+          await renderProfile();
         };
       });
 
