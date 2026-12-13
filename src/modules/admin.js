@@ -372,6 +372,7 @@ async function renderAdminUsers(permissionMode) {
         return; const { error } = await db.rpc('owner_delete_member', { p_user_id: b.dataset.deleteUser }); if (error)
         throw error; notify('تم حذف الحساب.', 'success'); await renderAdminUsers(permissionMode); });
 }
+
 function userAdminCard(u, subjects, permissionMode) {
     const roles = new Set(u.staff_roles || []);
     const assigned = new Set(u.assigned_subject_ids || []);
@@ -638,38 +639,12 @@ async function renderAdminLeaders() {
 }
 
 async function renderAdminReports() {
-    const host = $('adminTabBody');
-    host.innerHTML = '<div class="loading">جارٍ إعداد التقارير وتحليل النتائج…</div>';
-    const names = ['admin_exam_analytics', 'admin_question_analytics', 'admin_challenge_analytics', 'admin_content_analytics'];
-    const results = await Promise.all(names.map(n => db.from(n).select('*').limit(500)));
-    const failed = results.find(r => r.error)?.error;
-    if (failed) throw failed;
-    const [examRows, questionRows, challengeRows, contentRows] = results.map(r => r.data || []);
-    const groupNamesLocal = { basic: 'المجموعة الأساسية', literary: 'المجموعة الأدبية', scientific: 'المجموعة العلمية' };
-    const pct = v => v === null || v === undefined ? '—' : `${Number(v).toLocaleString('ar', { maximumFractionDigits: 1 })}%`;
-    const num = v => Number(v || 0).toLocaleString('ar', { maximumFractionDigits: 2 });
-    const metric = (label, value) => `<div class="stat"><b>${value}</b><span>${label}</span></div>`;
-    const examCards = examRows.map(e => `<article class="report-card"><div class="row"><div><h4>${esc(e.title || 'اختبار')}</h4><p class="small muted">${weekLabel(e.week_number)} · ${esc(groupNamesLocal[e.group_key] || e.group_key || '')}</p></div><span class="pill">${esc(e.status || '—')}</span></div><div class="stat-grid">${metric('نسبة الإكمال', pct(e.completion_percentage))}${metric('المحاولات', num(e.attempts_total))}${metric('المكتملة', num(e.attempts_submitted))}${metric('الملغاة', num(e.attempts_abandoned))}${metric('نسبة الإلغاء', pct(e.attempts_total ? 100 * Number(e.attempts_abandoned || 0) / Number(e.attempts_total) : 0))}${metric('متوسط الدرجة', num(e.average_score))}${metric('أعلى درجة', num(e.highest_score))}${metric('أقل درجة', num(e.lowest_score))}</div></article>`).join('');
-    const hardest = [...questionRows].sort((a,b) => Number(b.incorrect_count || 0) - Number(a.incorrect_count || 0)).slice(0, 12);
-    const questionCards = hardest.map((q,i) => `<article class="report-card"><div class="row"><strong>الأكثر تعثرًا · ${i+1}</strong><span class="pill">${pct(q.correctness_percentage)} إجابات صحيحة</span></div><p style="margin:10px 0">${esc(q.question_text || 'سؤال')}</p><div class="small muted">${esc(q.subject_name || q.subject_id || '')} · ${weekLabel(q.week_number)} · إجابات خاطئة: ${num(q.incorrect_count)} · صحيحة: ${num(q.correct_count)}</div></article>`).join('');
-    const subjectTotals = new Map();
-    questionRows.forEach(q => { const key = q.subject_id || q.subject_name || 'غير محدد'; const row = subjectTotals.get(key) || { name: q.subject_name || key, correct: 0, participants: 0 }; row.correct += Number(q.correct_count || 0); row.participants += Number(q.submitted_participants || 0); subjectTotals.set(key,row); });
-    const subjectRanks = [...subjectTotals.values()].map(x => ({...x, rate: x.participants ? 100*x.correct/x.participants : 0})).sort((a,b)=>b.rate-a.rate);
-    const challengeCards = challengeRows.map(c => `<article class="report-card"><div class="row"><strong>${esc(c.title)}</strong><span class="pill">${esc(c.status || '—')}</span></div><div class="stat-grid">${metric('المشاركات',num(c.submissions_count))}${metric('المقيّم',num(c.reviewed_count))}${metric('متوسط النقاط',num(c.average_points_awarded))}${metric('المركز الأول',num(c.first_place_count))}</div></article>`).join('');
-    const contentCards = contentRows.map(c => `<article class="report-card"><div class="row"><strong>${subjectMark(c.subject_id,16)}${esc(c.subject_name || c.subject_id || '')}</strong><span class="small muted">${esc(groupNamesLocal[c.group_key] || c.group_key || '')}</span></div><div class="stat-grid">${metric('إجمالي الدروس',num(c.total_items))}${metric('المنشور',num(c.published_items))}${metric('المسودات',num(c.draft_items))}</div></article>`).join('');
-    const compare = [...examRows].filter(e => Number(e.attempts_submitted || 0) > 0).sort((a,b) => new Date(b.published_at || 0) - new Date(a.published_at || 0)).slice(0,3);
-    const compareCards = compare.map(e => `<article class="report-card"><strong>${esc(e.title)}</strong><p class="small muted">${weekLabel(e.week_number)} · ${esc(groupNamesLocal[e.group_key] || e.group_key || '')}</p><div class="stat-grid">${metric('متوسط الدرجات',num(e.average_score))}${metric('الإكمال',pct(e.completion_percentage))}${metric('أعلى درجة',num(e.highest_score))}</div></article>`).join('');
-    host.innerHTML = `<section class="panel"><div class="row"><div><h3 class="panel-title">التقارير</h3><p class="small muted">تفاصيل تحليلية عن الاختبارات والأسئلة والتحديات وتغطية المحتوى؛ أما المؤشرات الرقمية المجمعة فلها قسم الإحصائيات المستقل.</p></div></div><div class="stat-grid">${metric('الاختبارات في التقرير',num(examRows.length))}${metric('الأسئلة المحللة',num(questionRows.length))}${metric('التحديات',num(challengeRows.length))}${metric('المواد',num(contentRows.length))}</div></section>
-    <section class="panel"><h3 class="panel-title">أداء الاختبارات</h3><p class="small muted">نسبة الإكمال، المحاولات المكتملة والملغاة، ومتوسط الدرجات وأعلاها وأقلها.</p><div class="report-list">${examCards || empty('لا توجد بيانات اختبارات بعد.')}</div></section>
-    <section class="panel"><h3 class="panel-title">مقارنة أحدث ثلاثة اختبارات</h3><p class="small muted">المقارنة تعرض أحدث ثلاثة اختبارات لها محاولات مكتملة، وفق متوسط الدرجات ونسبة الإكمال.</p><div class="report-list">${compareCards || empty('لا تتوفر ثلاثة اختبارات مكتملة للمقارنة بعد.')}</div></section>
-    <section class="panel"><h3 class="panel-title">الأسئلة الأكثر صعوبة</h3><p class="small muted">مرتبة بعدد الإجابات الخاطئة، مع نسبة الإجابات الصحيحة.</p><div class="report-list">${questionCards || empty('لا توجد إجابات كافية لتحليل الأسئلة بعد.')}</div></section>
-    <section class="panel"><h3 class="panel-title">المواد الأعلى أداءً</h3><p class="small muted">مؤشر استدلالي من صحة الإجابات على أسئلة كل مادة، وليس متوسط درجات المادة.</p><div class="report-list">${subjectRanks.map((s,i)=>`<article class="report-card"><div class="row"><strong>${i+1}. ${esc(s.name)}</strong><strong>${pct(s.rate)}</strong></div><div class="small muted">إجابات صحيحة ${num(s.correct)} من إجمالي إجابات الأسئلة ${num(s.participants)}</div></article>`).join('') || empty('لا توجد بيانات مواد بعد.')}</div></section>
-    <section class="panel"><h3 class="panel-title">أداء التحديات</h3><div class="report-list">${challengeCards || empty('لا توجد تحديات بعد.')}</div></section>
-    <section class="panel"><h3 class="panel-title">تغطية المحتوى</h3><div class="report-list">${contentCards || empty('لا توجد محتويات بعد.')}</div></section>
-    `;
+    // التقارير تُحسب مباشرة من الجداول التشغيلية؛ لا تعتمد على Views تحليلية
+    // غير موجودة مثل admin_exam_analytics أو admin_question_analytics.
+    return renderAdminStatistics(true);
 }
 
-async function renderAdminStatistics() {
+async function renderAdminStatistics(reportMode = false) {
     const host = $('adminTabBody');
     host.innerHTML = '<div class="loading">جارٍ حساب الإحصائيات من المحاولات والإجابات الفعلية…</div>';
     const [ar, er, qr, ansr, kr, sr] = await Promise.all([
@@ -707,7 +682,7 @@ async function renderAdminStatistics() {
     const gradeBands=[{label:'أقل من 50%',min:0,max:50,count:0},{label:'50–69%',min:50,max:70,count:0},{label:'70–89%',min:70,max:90,count:0},{label:'90–100%',min:90,max:101,count:0}];
     for(const a of submitted){const e=examMap.get(a.exam_id);const qs=questions.filter(q=>q.exam_id===a.exam_id);const max=qs.reduce((sum,q)=>sum+n(q.points),0);if(!max)continue;const ratio=100*n(a.score)/max;const band=gradeBands.find(x=>ratio>=x.min&&ratio<x.max);if(band)band.count++;}
     const gradeTotal=gradeBands.reduce((sum,x)=>sum+x.count,0);
-    host.innerHTML=`<section class="panel"><h3 class="panel-title">المؤشرات العامة</h3><div class="stat-grid">${metric('نسبة إكمال الاختبارات',pct(totalAttempts?100*submitted.length/totalAttempts:null))}${metric('نسبة إلغاء المحاولات',pct(totalAttempts?100*abandoned.length/totalAttempts:null))}${metric('متوسط الوقت المستغرق',averageDuration===null?'—':`${fmt(averageDuration)} دقيقة`)}${metric('إجمالي المحاولات',fmt(totalAttempts))}${metric('المكتملة',fmt(submitted.length))}${metric('الملغاة',fmt(abandoned.length))}</div></section>
+    host.innerHTML=`<section class="panel"><h3 class="panel-title">${reportMode ? 'التقارير والتحليل' : 'المؤشرات العامة'}</h3><div class="stat-grid">${metric('نسبة إكمال الاختبارات',pct(totalAttempts?100*submitted.length/totalAttempts:null))}${metric('نسبة إلغاء المحاولات',pct(totalAttempts?100*abandoned.length/totalAttempts:null))}${metric('متوسط الوقت المستغرق',averageDuration===null?'—':`${fmt(averageDuration)} دقيقة`)}${metric('إجمالي المحاولات',fmt(totalAttempts))}${metric('المكتملة',fmt(submitted.length))}${metric('الملغاة',fmt(abandoned.length))}</div></section>
     <section class="panel"><h3 class="panel-title">نسبة إكمال كل اختبار</h3><div class="report-list">${examStats.map(e=>`<article class="report-card"><div class="row"><strong>${esc(e.title||'اختبار')}</strong><strong>${pct(e.completion)}</strong></div><div class="small muted">${weekLabel(e.week_number)} · مكتملة ${fmt(e.done)} من ${fmt(e.total)} · ملغاة ${fmt(e.cancelled)} · متوسط الدرجة ${e.average===null?'—':fmt(e.average)}</div></article>`).join('')||empty('لا توجد اختبارات بعد.')}</div></section>
     <section class="panel"><h3 class="panel-title">أكثر الأسئلة التي أخطأ فيها المشاركون</h3><div class="report-list">${hardest.map((q,i)=>`<article class="report-card"><strong>${i+1}. ${esc(q.question)}</strong><p class="small muted">${esc(subjectMap.get(q.subject)||q.subject||'')} · إجابات خاطئة ${fmt(q.incorrect)} · صحيحة ${fmt(q.correct)}</p></article>`).join('')||empty('لا توجد إجابات مصححة كافية.')}</div></section>
     <section class="panel"><h3 class="panel-title">المواد الأعلى أداءً</h3><div class="report-list">${bestSubjects.map((x,i)=>`<article class="report-card"><div class="row"><strong>${i+1}. ${esc(x.name)}</strong><strong>${pct(x.rate)}</strong></div><div class="small muted">${fmt(x.correct)} إجابة صحيحة من ${fmt(x.total)}</div></article>`).join('')||empty('لا توجد إجابات مصححة كافية.')}</div></section>
