@@ -179,15 +179,80 @@ async function submitExam(auto = false) { if (!auto && !confirm('تأكيد تس
     const { data, error } = await db.rpc('submit_exam_attempt', { p_attempt_id: state.activeAttempt.id });
     if (error)
         throw error;
+    const finishedAttempt = state.activeAttempt;
+    const finishedExam = state.activeExam;
     state.activeAttempt = null;
     state.activeExam = null;
-    notify(`${auto ? 'انتهى الوقت وسُلّم الاختبار تلقائيًا.' : 'تم تسليم الاختبار.'} نتيجتك: ${Number(data?.[0]?.final_score ?? 0)} درجة.`, 'success');
-    renderQuestions();
+    await renderImmediateExamResult(finishedExam, finishedAttempt, data?.[0]?.final_score ?? 0, auto);
 }
 catch (e) {
     $('examNotice').textContent = e.message;
     b.disabled = false;
 } }
+
+
+async function renderImmediateExamResult(exam, attempt, finalScore, auto = false) {
+    const body = $('pageBody');
+    body.innerHTML = '<div class="loading">جارٍ إعداد نتيجتك والتصحيح…</div>';
+    const [{ data: questions, error: qe }, { data: answers, error: ae }, { data: subjects, error: se }] = await Promise.all([
+        db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order),question_answer_keys(correct_option_id,explanation)').eq('exam_id', exam.id).order('sort_order'),
+        db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', attempt.id),
+        db.from('subjects').select('id,name_ar').eq('is_active', true)
+    ]);
+    if (qe) throw qe; if (ae) throw ae; if (se) throw se;
+    const selected = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
+    const subjectNames = new Map((subjects || []).map(x => [x.id, x.name_ar]));
+    const rows = (questions || []).map((q, i) => {
+        const key = Array.isArray(q.question_answer_keys) ? q.question_answer_keys[0] : q.question_answer_keys;
+        const correctId = key?.correct_option_id;
+        const chosenId = selected.get(q.id);
+        const correctOption = (q.question_options || []).find(o => o.id === correctId);
+        const chosenOption = (q.question_options || []).find(o => o.id === chosenId);
+        const isCorrect = Boolean(correctId && chosenId === correctId);
+        return { q, i, key, correctOption, chosenOption, isCorrect };
+    });
+    const wrong = rows.filter(x => !x.isCorrect);
+    const bySubject = new Map();
+    for (const row of rows) {
+        const current = bySubject.get(row.q.subject_id) || { score: 0, max: 0 };
+        current.max += Number(row.q.points || 0);
+        if (row.isCorrect) current.score += Number(row.q.points || 0);
+        bySubject.set(row.q.subject_id, current);
+    }
+    const subjectCards = [...bySubject.entries()].map(([subjectId, score]) => `
+      <article class="result-share-subject">
+        <div class="row"><strong>${subjectMark(subjectId,17)} ${esc(subjectNames.get(subjectId) || subjectId)}</strong><span class="score">${score.score} / ${score.max}</span></div>
+        <p class="small muted">تحكم في ظهور إنجاز هذه المادة وحده؛ اختيارك لا يغيّر درجاتك أو نقاطك العامة.</p>
+        <label class="result-share-option"><input type="checkbox" data-result-profile="${esc(subjectId)}"><span><strong>إظهار الإنجاز في سجلي الشخصي</strong><small>سيظهر اسم المادة والدرجة في سجل حسابك، ويمكنك حذف الإنجاز لاحقًا من السجل دون تعديل الدرجة.</small></span></label>
+        <label class="result-share-option"><input type="checkbox" data-result-board="${esc(subjectId)}"><span><strong>إظهار الإنجاز ضمن المشاركات في لوحة المتصدرين</strong><small>يسمح بعرض إنجاز المادة مع اسمك في مساحة الإنجازات المشتركة.</small></span></label>
+      </article>`).join('');
+    body.innerHTML = `<section class="exam-result-page">
+      <header class="exam-result-hero"><div class="eyebrow">SMART EYE / EXAM RESULT</div><div class="result-ornament">✧</div><h2>${auto ? 'انتهى الاختبار' : 'أُعلنت نتيجتك'}</h2><p>${esc(exam.title || 'نتيجة الاختبار')}</p><strong class="exam-result-score">${Number(finalScore || 0).toLocaleString('en-US')}</strong><span>الدرجة النهائية</span></header>
+      <section class="panel"><div class="row"><h3 class="panel-title">التصحيح والمراجعة</h3><span class="pill">${wrong.length} إجابة غير صحيحة</span></div>
+      ${wrong.length ? wrong.map(({q,i,key,correctOption,chosenOption}) => `<article class="question result-question"><div class="eyebrow">${esc(subjectNames.get(q.subject_id) || '')} · السؤال ${i+1}</div><h4>${esc(q.question_text)}</h4>${q.image_path ? `<img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال">` : ''}<p class="result-your-answer">إجابتك: <strong>${esc(chosenOption?.option_text || 'لم تُجب')}</strong></p><p class="result-correct-answer">الإجابة الصحيحة: <strong>${esc(correctOption?.option_text || 'لم تُحدد إجابة نموذجية')}</strong></p>${key?.explanation ? `<p class="result-explanation">سبب الصحة: ${esc(key.explanation)}</p>` : '<p class="small muted">لم يُضف شرح لهذا السؤال بعد.</p>'}</article>`).join('') : '<div class="notice success">أحسنت! جميع إجاباتك صحيحة.</div>'}</section>
+      <section class="panel result-sharing-panel"><div class="eyebrow">اختياري — تتحكم به من هذه الصفحة فقط</div><h3 class="panel-title">خصوصية إنجازاتك</h3><p class="small muted" style="line-height:1.9">كل مادة لها إعدادان مستقلان. اترك الخيارين دون تحديد للاحتفاظ بإنجازها خاصًا، أو اختر إظهاره في سجلك، أو في مشاركات لوحة المتصدرين، أو في المكانين معًا. لا يوجد إعداد دائم في ملفك الشخصي؛ وتستطيع حذف الإنجاز من السجل لاحقًا، لكن لا تستطيع تغيير الدرجة.</p>
+      <div class="result-share-subjects">${subjectCards}</div><div class="notice" id="resultShareNotice" aria-live="polite">لم تُشارك أي إنجازات بعد.</div><div class="page-tools"><button class="action" id="saveExamShares">حفظ اختيارات الظهور</button><button class="action secondary" id="backToQuestions">العودة إلى الاختبارات</button></div></section>
+    </section>`;
+    $('saveExamShares').onclick = async () => {
+        const button = $('saveExamShares'); const notice = $('resultShareNotice'); button.disabled = true; notice.textContent = 'جارٍ حفظ اختياراتك…';
+        try {
+            for (const subjectId of bySubject.keys()) {
+                const showProfile = body.querySelector(`[data-result-profile="${CSS.escape(subjectId)}"]`).checked;
+                const showBoard = body.querySelector(`[data-result-board="${CSS.escape(subjectId)}"]`).checked;
+                const { data, error } = await db.from('exam_achievement_shares').update({
+                    show_on_profile: showProfile, show_on_leaderboard: showBoard, updated_at: new Date().toISOString()
+                }).eq('attempt_id', attempt.id).eq('subject_id', subjectId).select('subject_id');
+                if (error) throw error;
+                if (!data?.length) throw new Error(`تعذّر حفظ إعداد مادة ${subjectNames.get(subjectId) || subjectId}.`);
+            }
+            const count = body.querySelectorAll('[data-result-profile]:checked').length + body.querySelectorAll('[data-result-board]:checked').length;
+            notice.textContent = count ? 'حُفظت اختياراتك لكل مادة. يمكنك حذف أي إنجاز منشور من سجلك لاحقًا.' : 'حُفظت النتيجة دون مشاركة أي إنجاز؛ ستبقى إنجازات المواد خاصة.';
+            notice.className = 'notice success';
+        } catch (error) { notice.textContent = error.message || 'تعذّر حفظ الاختيارات.'; notice.className = 'notice error'; }
+        finally { button.disabled = false; }
+    };
+    $('backToQuestions').onclick = () => { location.hash = '#questions'; };
+}
 
 async function abandonExam() { if (!confirm('سيؤدي الخروج إلى إلغاء مشاركتك نهائيًا ولن تتاح لك محاولة أخرى. هل تريد المتابعة؟'))
     return; const b = $('abandonExam'); b.disabled = true; try {
@@ -204,6 +269,23 @@ catch (e) {
     b.disabled = false;
 } }
 
+async function reviewAttempt(attemptId) {
+  const body = $('pageBody');
+  body.innerHTML = '<div class="loading">جارٍ تحميل إجاباتك…</div>';
+  const { data: attempt, error: ae } = await db.from('exam_attempts').select('id,exam_id,user_id,status').eq('id', attemptId).single();
+  if (ae) throw ae;
+  if (attempt.user_id !== state.user?.id || attempt.status !== 'submitted') throw new Error('لا يمكن فتح هذه المحاولة.');
+  const [{ data: exam, error: ee }, { data: questions, error: qe }, { data: answers, error: anErr }] = await Promise.all([
+    db.from('weekly_exams').select('title,week_number').eq('id', attempt.exam_id).single(),
+    db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order),question_answer_keys(correct_option_id,explanation)').eq('exam_id', attempt.exam_id).order('sort_order'),
+    db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', attempt.id)
+  ]);
+  if (ee) throw ee; if (qe) throw qe; if (anErr) throw anErr;
+  const chosen = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
+  body.innerHTML = `<section class="panel"><div class="row"><h2 class="panel-title">إجاباتك في ${esc(exam.title || 'الاختبار')}</h2><button class="action secondary compact" id="backToProfile">العودة إلى الملف</button></div>${(questions || []).map((q,i) => { const key = Array.isArray(q.question_answer_keys) ? q.question_answer_keys[0] : q.question_answer_keys; const selected = chosen.get(q.id); return `<article class="question"><h4>${i+1}. ${esc(q.question_text)}</h4>${(q.question_options || []).map(o => `<div class="option" style="${o.id === key?.correct_option_id ? 'border-color:rgba(166,181,160,.6);' : ''}${selected === o.id && o.id !== key?.correct_option_id ? 'border-color:rgba(193,140,145,.7);' : ''}">${esc(o.option_text)}${o.id === selected ? ' · إجابتك' : ''}${o.id === key?.correct_option_id ? ' · الإجابة الصحيحة' : ''}</div>`).join('')}${key?.explanation ? `<p class="result-explanation">سبب الصحة: ${esc(key.explanation)}</p>` : ''}</article>`; }).join('')}</section>`;
+  $('backToProfile').onclick = () => { location.hash = '#profile'; };
+}
+
 async function reviewExam(examId) { const body = $('pageBody'); const [{ data: e, error: ee }, { data: qs, error: qe }] = await Promise.all([db.from('weekly_exams').select('*').eq('id', examId).single(), db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order),question_answer_keys(correct_option_id,explanation)').eq('exam_id', examId).order('sort_order')]); if (ee)
     throw ee; if (qe)
     throw qe; if (e.status !== 'closed') {
@@ -211,6 +293,6 @@ async function reviewExam(examId) { const body = $('pageBody'); const [{ data: e
     return;
 } const { data: a } = await db.from('exam_attempts').select('id').eq('exam_id', examId).eq('user_id', state.user.id).single(); const { data: answers } = await db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', a.id); const am = new Map((answers || []).map(x => [x.question_id, x.selected_option_id])); body.innerHTML = panel(`<h3 class="panel-title">مراجعة الاختبار</h3>${(qs || []).map((q, i) => { const key = q.question_answer_keys?.[0] || q.question_answer_keys; const correct = key?.correct_option_id; return `<div class="question"><h4>${i + 1}. ${esc(q.question_text)}</h4>${q.image_path ? `<a class="question-image-link" href="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" target="_blank" rel="noopener"><img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال ${i+1}" loading="lazy"></a>` : ''}${(q.question_options || []).map(o => `<div class="option" style="${o.id === correct ? 'border-color:rgba(166,181,160,.5);' : ''}${am.get(q.id) === o.id && o.id !== correct ? 'border-color:rgba(193,140,145,.5);' : ''}">${esc(o.option_text)} ${o.id === correct ? '— الإجابة الصحيحة' : ''}${am.get(q.id) === o.id ? ' · إجابتك' : ''}</div>`).join('')}${key?.explanation ? `<p class="small muted">${esc(key.explanation)}</p>` : ''}</div>`; }).join('')}`); }
 
-  return { renderContent, renderChallenges, openChallenge, renderQuestions, renderArchive, startExam, renderExamForm, saveExamAnswer, submitExam, abandonExam, reviewExam };
+  return { renderContent, renderChallenges, openChallenge, renderQuestions, renderArchive, startExam, renderExamForm, saveExamAnswer, submitExam, abandonExam, reviewExam, reviewAttempt };
 }
  
