@@ -99,3 +99,17 @@ body:before{opacity:.19;background-size:100% 100%;}
 .admin-week-context{padding:9px 13px;border-right:2px solid var(--gold);background:rgba(92,68,43,.12);color:#BDAF99;font-size:12px}
 .admin-week-context strong{color:#E9DFCE;font-weight:400}
 @media(max-width:600px){.admin-week-switch button{min-height:60px}.admin-week-switch button span{font-size:13px}}
+
+/* Profile: compact note and private admin messages */
+.profile-compact-field{margin:8px 0 0}
+.profile-compact-field textarea{min-height:42px!important;height:auto;padding:9px 11px;font-size:13px;line-height:1.7}
+.profile-compact-tools{margin-top:8px;gap:7px}
+.action.compact{min-height:34px;padding:7px 13px;font-size:12px}
+.profile-note-current{margin:9px 0 0;color:#D8CBB8;font-size:13px;line-height:1.8;white-space:pre-wrap}
+.profile-comment-list{display:grid;gap:10px;margin-top:14px}
+.profile-comment-item{padding:12px 13px;border:1px solid rgba(199,173,135,.16);background:rgba(20,7,12,.25)}
+.profile-comment-item>p,.profile-admin-reply p{margin:0 0 7px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.85;font-size:13px}
+.profile-admin-reply{margin-top:10px;padding:10px 12px;border-inline-start:2px solid rgba(199,173,135,.55);background:rgba(199,173,135,.06)}
+.profile-admin-reply strong{display:block;color:#D9C6A8;font-size:12px;margin-bottom:5px}
+
+@media(max-width:560px){.profile-note-tools{align-items:center;flex-direction:row}.profile-note-tools .action.compact{width:auto;flex:0 0 auto}} 
