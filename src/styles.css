@@ -112,4 +112,17 @@ body:before{opacity:.19;background-size:100% 100%;}
 .profile-admin-reply{margin-top:10px;padding:10px 12px;border-inline-start:2px solid rgba(199,173,135,.55);background:rgba(199,173,135,.06)}
 .profile-admin-reply strong{display:block;color:#D9C6A8;font-size:12px;margin-bottom:5px}
 
-@media(max-width:560px){.profile-note-tools{align-items:center;flex-direction:row}.profile-note-tools .action.compact{width:auto;flex:0 0 auto}} 
+@media(max-width:560px){.profile-note-tools{align-items:center;flex-direction:row}.profile-note-tools .action.compact{width:auto;flex:0 0 auto}}
+
+/* الملف الشخصي: أدوات الملاحظة والاستفسار مختصرة وهادئة */
+.profile-action-panel{padding:14px 16px;margin-top:10px;box-shadow:none}
+.profile-action-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.profile-action-head>div{min-width:0}
+.profile-action-head strong{display:block;color:#E9DFCE;font-size:13px;font-weight:400}
+.profile-action-head .small{display:block;margin-top:2px;font-size:11px}
+.profile-action-head .profile-note-current{margin-top:5px;font-size:12px}
+.profile-fold-form{margin-top:10px;padding-top:9px;border-top:1px solid rgba(199,173,135,.10)}
+.profile-no-comments{margin:9px 0 0;font-size:11px}
+.profile-action-panel .profile-comment-list{margin-top:10px}
+.profile-action-panel .profile-comment-item{padding:9px 10px}
+@media(max-width:560px){.profile-action-panel{padding:12px}.profile-action-head{gap:8px}.profile-action-head .action.compact{width:auto;flex:0 0 auto}}
