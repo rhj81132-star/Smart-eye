@@ -7,7 +7,7 @@ import { createLearningModule } from './modules/learning.js';
 import { createAboutModule } from './modules/about.js';
 import { createAdminModule } from './modules/admin.js';
 import { createSetupModule } from './modules/setup.js';
-
+// SMART EYE
 const APP_BUILD_ID = __SMART_EYE_BUILD_ID__;
 const ADMIN_ROLES = new Set(['owner', 'supervisor', 'question_setter']);
 
