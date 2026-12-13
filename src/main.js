@@ -69,41 +69,6 @@ function updateHomeAdminGate() {
     menuLink.setAttribute('aria-hidden', String(!allowed));
 }
 
-function ensurePageNavigation() {
-    const page = $('page');
-    if (!page || $('pageNavigation')) return;
-    const nav = document.createElement('div');
-    nav.id = 'pageNavigation';
-    nav.className = 'page-navigation';
-    nav.innerHTML = `
-        <button type="button" class="action secondary compact" id="pageMenuToggle" aria-expanded="false">القائمة ☰</button>
-        <nav class="home-menu" id="pageMenu" aria-label="التنقل بين الصفحات" hidden>
-            <a href="#">الواجهة الرئيسية</a>
-            <a href="#profile">الملف الشخصي</a>
-            <a href="#content">المحتويات</a>
-            <a href="#questions">الاختبارات</a>
-            <a href="#challenges">التحديات</a>
-            <a href="#leaders">المتصدّرون</a>
-            <a href="#admins" id="pageAdminGate" hidden>لوحة الإدارة</a>
-        </nav>`;
-    const back = $('backHome');
-    back?.insertAdjacentElement('afterend', nav);
-    $('pageMenuToggle')?.addEventListener('click', () => {
-        const menu = $('pageMenu');
-        if (!menu) return;
-        menu.hidden = !menu.hidden;
-        $('pageMenuToggle')?.setAttribute('aria-expanded', String(!menu.hidden));
-    });
-}
-
-function syncPageNavigation() {
-    const link = $('pageAdminGate');
-    if (link) {
-        link.hidden = !hasAdminAccess();
-        link.setAttribute('aria-hidden', String(!hasAdminAccess()));
-    }
-}
-
 function hasActiveWork() {
     return Boolean(
         state.activeExam ||
@@ -249,7 +214,6 @@ async function loadStaff({ strict = false } = {}) {
         console.warn('Staff role lookup', error);
         state.roles = [];
         updateHomeAdminGate();
-        syncPageNavigation();
         if (strict) {
             throw new Error(
                 `تم تسجيل الدخول، لكن تعذّر التحقق من صلاحيات الحساب (staff_roles): ${error.message || 'خطأ في قاعدة البيانات'}`
@@ -259,7 +223,6 @@ async function loadStaff({ strict = false } = {}) {
         state.roles = (data || []).map(row => row.role_key);
     }
     updateHomeAdminGate();
-    syncPageNavigation();
 }
 
 async function loadCurrentWeek() {
@@ -271,8 +234,10 @@ async function loadCurrentWeek() {
     ]).catch(error => console.warn('Expire scheduled work', error));
 
     let current = null;
+    const cycle = await db.from('site_week_cycle').select('current_week_number').eq('id',1).maybeSingle();
+    if (!cycle.error) current = cycle.data?.current_week_number || null;
 
-    const publicWeek = await db.from('site_public_week')
+    const publicWeek = current ? { data: null, error: null } : await db.from('site_public_week')
         .select('week_number')
         .maybeSingle();
 
@@ -403,7 +368,6 @@ async function loginAdmin(email, password) {
 
     await loadStaff({ strict: true });
     updateHomeAdminGate();
-    syncPageNavigation();
     return hasAdminAccess();
 }
 
@@ -416,7 +380,6 @@ async function logoutAdmin() {
     state.profileLoaded = false;
     state.roles = [];
     updateHomeAdminGate();
-    syncPageNavigation();
 
     const { data, error: anonymousError } = await db.auth.signInAnonymously();
     if (anonymousError) throw anonymousError;
@@ -424,7 +387,6 @@ async function logoutAdmin() {
     state.user = data.user;
     await Promise.allSettled([loadOwnProfile(), loadStaff()]);
     updateHomeAdminGate();
-    syncPageNavigation();
     render();
 }
 
@@ -432,8 +394,6 @@ function setPage(key, titleOverride) {
     state.activeSection = key;
     $('home').style.display = 'none';
     $('page').classList.add('active');
-    ensurePageNavigation();
-    syncPageNavigation();
     $('crumbHome').href = `#${key}`;
     $('crumbName').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
     $('pageTitle').textContent = titleOverride || pages[key]?.[0] || 'SMART EYE';
