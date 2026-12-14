@@ -213,10 +213,11 @@ export function createProfileModule(ctx) {
 
     const profileCard = panel(`
       <div class="identity">
-        <div class="avatar">
+        <div class="avatar profile-avatar-anchor">
           ${avatarUrl
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
             : `<img src="/owl.svg" alt="" class="avatar-default">`}
+          ${note ? `<button type="button" class="profile-note-extension" id="profileNoteCurrent" aria-expanded="false" aria-label="عرض النوت المنشورة">${esc(note)}</button>` : ''}
         </div>
         <div class="profile-identity-text">
           <h2>${esc(p.display_name)}</h2>
@@ -262,11 +263,10 @@ export function createProfileModule(ctx) {
     `);
 
     body.innerHTML = `
-      ${note ? `<div class="profile-thought-wrap"><div class="profile-thought" id="profileNoteCurrent"><span class="profile-thought-mark" aria-hidden="true">💭</span><p>${esc(note)}</p></div><span class="profile-thought-expiry">تختفي بعد 24 ساعة من نشرها.</span></div>` : ''}
       ${profileCard}
       ${own ? panel(`
         <div class="profile-action-head">
-          <div><strong>💭 نوت الملف الشخصي</strong><span class="small muted">تظهر فوق ملفك لمدة 24 ساعة.</span></div>
+          <div><strong>نوت الملف الشخصي</strong><span class="small muted">تمتد من الصورة وتختفي بعد 24 ساعة.</span></div>
           <button class="action secondary compact" id="toggleProfileNote" type="button">${note ? 'تعديل النوت' : 'إضافة نوت'}</button>
         </div>
         <form id="profileNoteForm" class="hidden profile-fold-form">
@@ -311,10 +311,24 @@ export function createProfileModule(ctx) {
     `;
 
     if (noteIsFresh) {
+      const noteChip = $('profileNoteCurrent');
+      if (noteChip) {
+        let collapseTimer = null;
+        const collapseNote = () => {
+          noteChip.classList.remove('is-expanded');
+          noteChip.setAttribute('aria-expanded', 'false');
+        };
+        noteChip.onclick = () => {
+          const expanded = noteChip.classList.toggle('is-expanded');
+          noteChip.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+          if (collapseTimer) window.clearTimeout(collapseTimer);
+          if (expanded) collapseTimer = window.setTimeout(collapseNote, 4800);
+        };
+      }
       const expiresIn = Math.max(0, 24 * 60 * 60 * 1000 - (Date.now() - noteUpdatedAt));
       window.setTimeout(async () => {
         const currentNote = $('profileNoteCurrent');
-        if (currentNote) currentNote.closest('.profile-thought-wrap')?.remove();
+        if (currentNote) currentNote.remove();
         if (own) { const { error } = await db.from('profile_notes').delete().eq('user_id', state.user.id).eq('updated_at', notes.data.updated_at); if (error) console.warn('Could not expire profile note', error); }
       }, expiresIn);
     }
@@ -515,3 +529,4 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
+ 
