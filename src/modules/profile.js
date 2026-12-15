@@ -217,11 +217,11 @@ export function createProfileModule(ctx) {
           ${avatarUrl
             ? `<img src="${esc(avatarUrl)}" alt="صورة ${esc(p.display_name)}">`
             : `<img src="/owl.svg" alt="" class="avatar-default">`}
-          ${note ? `<button type="button" class="profile-note-extension" id="profileNoteCurrent" aria-expanded="false" aria-label="عرض النوت المنشورة">${esc(note)}</button>` : ''}
         </div>
         <div class="profile-identity-text">
           <h2>${esc(p.display_name)}</h2>
           <p><span class="rank">#${rank}</span></p>
+          ${note ? `<button type="button" class="profile-note-extension" id="profileNoteCurrent" aria-expanded="false" aria-label="عرض النوت المنشورة">${esc(note)}</button>` : ''}
         </div>
       </div>
       ${identities.length ? `
