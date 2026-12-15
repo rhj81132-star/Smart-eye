@@ -401,6 +401,7 @@ function userAdminCard(u, subjects, permissionMode) {
       <div class="row"><div><h3>${esc(u.display_name)}</h3><p>#${u.rank_number || 0} · ${formatPoints(u.total_points)} · انضم ${u.account_created_at ? new Date(u.account_created_at).toLocaleDateString('ar') : '—'}</p></div><span class="pill">${esc((u.staff_roles || []).join('، ') || 'مشارك')}</span></div>
       ${permissionMode ? `<div class="split" style="margin-top:16px"><div class="field"><label>الصلاحيات (يمكن الجمع بين أكثر من دور)</label><div class="stack"><label class="checkline"><input type="checkbox" name="staffRole" value="supervisor" ${roles.has('supervisor') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مشرف</label><label class="checkline"><input type="checkbox" name="staffRole" value="question_setter" ${roles.has('question_setter') ? 'checked' : ''} ${locked ? 'disabled' : ''}> مسؤول مواد</label><label class="checkline"><input type="checkbox" name="staffRole" value="owner" ${roles.has('owner') ? 'checked' : ''} disabled> مالكة</label></div></div><div class="field"><label>المواد المسندة — يمكن اختيار أكثر من مادة</label><select name="staffSubjects" multiple size="${Math.min(Math.max(subjects.length, 3), 7)}" ${locked ? 'disabled' : ''}>${subjects.map(s => `<option value="${s.id}" ${assigned.has(s.id) ? 'selected' : ''}>${esc(s.name_ar)}</option>`).join('')}</select><p class="small dim">تُطبّق صلاحية مسؤول المواد على المواد المحددة فقط، في الاختبارات والمحتويات.</p></div></div><button class="action" data-role-save="${u.user_id}" ${locked ? 'disabled' : ''}>حفظ الصلاحيات والمواد</button>` : `<div class="field" style="margin-top:15px"><label>الهوية الشرفية</label><input name="honor" maxlength="80" value="${esc(u.honorary_identity || '')}" placeholder="مثال: مساهم"></div><div class="field"><label>ترتيب الظهور</label><input name="honorOrder" type="number" value="${Number(u.honorary_sort_order || 0)}"></div><label class="checkline"><input type="checkbox" name="showHonor" ${u.show_honorary_identity_on_about ? 'checked' : ''}> إظهار الهوية في وراء هذا العمل</label><button class="action secondary" data-honor-save="${u.user_id}">حفظ الهوية</button>${state.roles.includes('owner') ? `<div class="split" style="margin-top:14px"><div class="field"><label>تعديل الرصيد (زيادة أو خصم)</label><input name="pointDelta" type="number" step="0.01" placeholder="مثال: 10 أو -5"></div><div class="field"><label>سبب التعديل</label><input name="pointReason" maxlength="180" placeholder="سبب مختصر"></div></div><button class="action secondary" data-points-adjust="${u.user_id}">حفظ تعديل الرصيد</button><button class="action danger" style="margin-right:8px" data-delete-user="${u.user_id}" ${locked ? 'disabled' : ''}>حذف الحساب</button>` : ''}`}</article>`;
 }
+
 async function renderAdminProfileComments() {
     const host = $('adminTabBody');
     host.innerHTML = '<div class="loading">جارٍ تحميل تعليقات الحسابات…</div>';
@@ -656,16 +657,59 @@ async function renderAdminExams() {
 
 async function renderAdminLeaders() {
     const host = $('adminTabBody');
+    const owner = state.roles.includes('owner');
     host.innerHTML = '<div class="loading">جارٍ تحميل لوحة الصدارة…</div>';
-    const [{ data: board, error: be }, { data: directory, error: de }] = await Promise.all([
-        db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(100),
-        db.from('admin_user_directory').select('user_id,bio,avatar_path,account_created_at,honorary_identity,staff_roles').limit(500)
-    ]);
-    if (be) throw be;
-    if (de) throw de;
-    const details = new Map((directory || []).map(x => [x.user_id, x]));
-    const rows = board || [];
-    host.innerHTML = `<section class="panel"><div class="row"><div><h3 class="panel-title">المتصدرون</h3><p class="small muted">الترتيب نفسه الظاهر في لوحة الصدارة العامة؛ هذه الشاشة تضيف معلومات إدارية فقط ولا تنشئ ترتيبًا مستقلًا.</p></div><span class="pill">${rows.length} متصدرًا</span></div>${rows.length ? `<div class="stack">${rows.map((x, i) => { const d = details.get(x.user_id) || {}; const rank = Number(x.rank_number || i + 1); const avatar = d.avatar_path ? db.storage.from('smart-eye-avatars').getPublicUrl(d.avatar_path).data.publicUrl : ''; return `<article class="item-card"><div class="row"><div class="identity"><div class="avatar">${avatar ? `<img src="${esc(avatar)}" alt="">` : '<img src="/owl.svg" alt="" class="avatar-default">'}</div><div><strong>${esc(x.display_name || 'مشارك')}</strong><div class="small muted">${d.honorary_identity ? esc(d.honorary_identity) : 'مشارك'}${d.account_created_at ? ` · انضم ${new Date(d.account_created_at).toLocaleDateString('ar')}` : ''}</div></div></div><div class="page-tools"><span class="leader-rank ${rank > 0 && rank <= 3 ? 'top' : ''}">#${rank}</span><strong class="leader-points">${formatPoints(x.total_points)}</strong></div></div>${d.bio ? `<p class="small muted" style="margin-top:10px">${esc(d.bio)}</p>` : ''}${d.staff_roles?.length ? `<div class="small dim" style="margin-top:8px">صلاحيات الفريق: ${esc(d.staff_roles.join('، '))}</div>` : ''}</article>`; }).join('')}</div>` : empty('لا توجد نتائج بعد.')}</section>`;
+    const requests = [
+        db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).order('display_name', { ascending: true }).limit(100),
+        db.from('admin_user_directory').select('*').limit(1000)
+    ];
+    if (owner) requests.push(db.from('leaderboard_visibility_overrides').select('user_id,is_visible').eq('is_visible', false));
+    const results = await Promise.all(requests);
+    const [boardResult, directoryResult, hiddenResult] = results;
+    if (boardResult.error) throw boardResult.error;
+    if (directoryResult.error) throw directoryResult.error;
+    if (hiddenResult?.error) throw hiddenResult.error;
+    const rows = boardResult.data || [];
+    const directory = directoryResult.data || [];
+    const details = new Map(directory.map(x => [x.user_id, x]));
+    const hidden = hiddenResult?.data || [];
+    const hiddenIds = new Set(hidden.map(x => x.user_id));
+    const byId = new Map(directory.map(x => [x.user_id, x]));
+    const hiddenRows = hidden.map(x => ({ ...x, person: byId.get(x.user_id) })).filter(x => x.person);
+    host.innerHTML = `<section class="panel">
+      <div class="row"><div><h3 class="panel-title">المتصدرون</h3><p class="small muted">الترتيب نفسه الظاهر في لوحة الصدارة العامة؛ لا تُحذف نتائج الاختبارات أو التحديات عند إخفاء مشارك.</p></div><span class="pill">${rows.length} ظاهرًا</span></div>
+      ${owner ? `<div class="leader-admin-tools"><h4>إضافة مشارك إلى اللوحة</h4><p class="small muted">اختاري حسابًا مخفيًا لإعادته إلى لوحة الصدارة. ستعود نقاطه وإنجازاته المحسوبة تلقائيًا.</p><div class="split"><div class="field"><label for="leaderboardAddUser">الحساب</label><select id="leaderboardAddUser"><option value="">اختاري حسابًا مخفيًا</option>${hiddenRows.map(x => `<option value="${esc(x.user_id)}">${esc(x.person.display_name || 'مشارك')}</option>`).join('')}</select></div><div class="field leader-admin-action"><label>&nbsp;</label><button type="button" class="action" id="leaderboardAddButton" ${hiddenRows.length ? '' : 'disabled'}>إضافة إلى اللوحة</button></div></div><div class="notice" id="leaderboardAdminNotice"></div></div>` : ''}
+      ${rows.length ? `<div class="stack">${rows.map((x, i) => { const d = details.get(x.user_id) || {}; const rank = Number(x.rank_number ?? 0); const avatar = d.avatar_path ? db.storage.from('smart-eye-avatars').getPublicUrl(d.avatar_path).data.publicUrl : ''; return `<article class="item-card"><div class="row"><div class="identity"><div class="avatar">${avatar ? `<img src="${esc(avatar)}" alt="">` : '<img src="/owl.svg" alt="" class="avatar-default">'}</div><div><strong>${esc(x.display_name || 'مشارك')}</strong><div class="small muted">${d.honorary_identity ? esc(d.honorary_identity) : 'مشارك'}${d.account_created_at ? ` · انضم ${new Date(d.account_created_at).toLocaleDateString('ar')}` : ''}</div></div></div><div class="page-tools"><span class="leader-rank ${rank > 0 && rank <= 3 ? 'top' : ''}">#${rank}</span><strong class="leader-points">${formatPoints(x.total_points)}</strong></div></div>${d.bio ? `<p class="small muted" style="margin-top:10px">${esc(d.bio)}</p>` : ''}${d.staff_roles?.length ? `<div class="small dim" style="margin-top:8px">صلاحيات الفريق: ${esc(d.staff_roles.join('، '))}</div>` : ''}${owner ? `<div class="page-tools"><button type="button" class="action danger" data-hide-leader="${esc(x.user_id)}" data-leader-name="${esc(x.display_name || 'المشارك')}">إزالة من لوحة الصدارة</button></div>` : ''}</article>`; }).join('')}</div>` : empty('لا توجد نتائج منشورة بعد.')}
+      ${owner && hiddenRows.length ? `<div class="leader-hidden-list"><h4>الحسابات المخفية (${hiddenRows.length})</h4><div class="stack">${hiddenRows.map(x => `<article class="item-card row"><div><strong>${esc(x.person.display_name || 'مشارك')}</strong><div class="small muted">مخفي من اللوحة العامة</div></div><button type="button" class="action secondary" data-show-leader="${esc(x.user_id)}">إعادة الإضافة</button></article>`).join('')}</div></div>` : ''}
+    </section>`;
+    if (owner) {
+      const setVisibility = async (userId, visible, name) => {
+        const buttons = host.querySelectorAll(`[data-hide-leader="${CSS.escape(userId)}"], [data-show-leader="${CSS.escape(userId)}"]`);
+        buttons.forEach(b => b.disabled = true);
+        try {
+          const { error } = await db.rpc('owner_set_leaderboard_visibility', { p_user_id: userId, p_visible: visible });
+          if (error) throw error;
+          notify(visible ? `تمت إعادة ${name || 'المشارك'} إلى لوحة الصدارة.` : `تمت إزالة ${name || 'المشارك'} من لوحة الصدارة.`, 'success');
+          await renderAdminLeaders();
+        } catch (err) {
+          buttons.forEach(b => b.disabled = false);
+          notify(err.message || 'تعذّر تحديث لوحة الصدارة.', 'error');
+        }
+      };
+      host.querySelectorAll('[data-hide-leader]').forEach(button => button.onclick = () => {
+        const name = button.dataset.leaderName || 'المشارك';
+        if (confirm(`إزالة ${name} من لوحة الصدارة العامة؟ لن تُحذف نتائجه أو نقاطه أو حسابه.`)) setVisibility(button.dataset.hideLeader, false, name);
+      });
+      host.querySelectorAll('[data-show-leader]').forEach(button => button.onclick = () => setVisibility(button.dataset.showLeader, true, 'المشارك'));
+      const addButton = $('leaderboardAddButton');
+      if (addButton) addButton.onclick = () => {
+        const select = $('leaderboardAddUser');
+        const userId = select?.value;
+        if (!userId) { notify('اختاري حسابًا أولًا.', 'error'); return; }
+        const name = select.selectedOptions[0]?.textContent || 'المشارك';
+        setVisibility(userId, true, name);
+      };
+    }
 }
 
 async function renderAdminReports() {
@@ -753,7 +797,29 @@ async function renderSiteSettings() {
     if (se) throw se;
     if (medalError) throw medalError;
     const medalMap = new Map((medalRows || []).map(x => [x.setting_key, String(x.setting_value || '')]));
-    const medalSvg = kind => { const paths={rosette:'<path d="M12 2.5 14.5 5l3.4-.1 1 3.2 2.8 1.9-1.3 3.1 1.3 3.1-2.8 1.9-1 3.2-3.4-.1L12 23l-2.5-2.7-3.4.1-1-3.2-2.8-1.9 1.3-3.1-1.3-3.1 2.8-1.9 1-3.2 3.4.1Z"/><circle cx="12" cy="12" r="3.2"/>',laurel:'<path d="M8 21C2 15 3 7 7 3c4 4 4 9 2 13M16 21c6-6 5-14 1-18-4 4-4 9-2 13M8 21l4-5 4 5"/>',diamond:'<path d="m12 2 9 9-9 11-9-11 9-9Z"/><path d="M3 11h18M8 6l4 16 4-16"/>',crown:'<path d="m3 7 5 4 4-7 4 7 5-4-2 13H5L3 7Z"/><path d="M6 16h12"/>',star:'<path d="m12 2 2.8 6.2 6.7.6-5.1 4.5 1.5 6.6-5.9-3.5-5.9 3.5 1.5-6.6-5.1-4.5 6.7-.6L12 2Z"/>'};return `<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]||paths.rosette}</svg>`; };
+    const medalOptions = [
+      ['rosette','وردة محفورة'],['laurel','غصنا غار'],['diamond','ماسة خطية'],['crown','تاج رفيع'],['star','نجمة نقشية'],
+      ['sun','شمس مشعّة'],['crescent','هلال مزخرف'],['compass','وردة البوصلة'],['shield','درع كلاسيكي'],['fleur','زنبقة ملكية'],
+      ['knot','عقدة زخرفية'],['orbit','مدارات'],['petal','بتلات متداخلة'],['spark','وميض رباعي'],['arch','قوس أثري']
+    ];
+    const medalLabels = Object.fromEntries(medalOptions);
+    const medalSvg = kind => { const paths={
+      rosette:'<path d="M12 2.5 14.5 5l3.4-.1 1 3.2 2.8 1.9-1.3 3.1 1.3 3.1-2.8 1.9-1 3.2-3.4-.1L12 23l-2.5-2.7-3.4.1-1-3.2-2.8-1.9 1.3-3.1-1.3-3.1 2.8-1.9 1-3.2 3.4-.1Z"/><circle cx="12" cy="12" r="3.2"/>',
+      laurel:'<path d="M8 21C2 15 3 7 7 3c4 4 4 9 2 13M16 21c6-6 5-14 1-18-4 4-4 9-2 13M8 21l4-5 4 5"/>',
+      diamond:'<path d="m12 2 9 9-9 11-9-11 9-9Z"/><path d="M3 11h18M8 6l4 16 4-16"/>',
+      crown:'<path d="m3 7 5 4 4-7 4 7 5-4-2 13H5L3 7Z"/><path d="M6 16h12"/>',
+      star:'<path d="m12 2 2.8 6.2 6.7.6-5.1 4.5 1.5 6.6-5.9-3.5-5.9 3.5 1.5-6.6-5.1-4.5 6.7-.6L12 2Z"/>',
+      sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1m0-14.2L17 7M7 17l-2.1 2.1"/>',
+      crescent:'<path d="M18.5 3.8A9 9 0 1 0 20 18.5 8 8 0 0 1 18.5 3.8Z"/><path d="m8 8 1 .8M7 13l1 .2"/>',
+      compass:'<circle cx="12" cy="12" r="9"/><path d="m15.8 8.2-2.5 5.1-5.1 2.5 2.5-5.1 5.1-2.5Z"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+      shield:'<path d="M12 2.5 20 6v5.2c0 5-3.3 8.4-8 10.3-4.7-1.9-8-5.3-8-10.3V6l8-3.5Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
+      fleur:'<path d="M12 21V9m0 0C5 9 5 3 9 3c2 0 3 3 3 6Zm0 0c7 0 7-6 3-6-2 0-3 3-3 6ZM12 14c-5-4-8 1-5 4 2 1 4-1 5-4Zm0 0c5-4 8 1 5 4-2 1-4-1-5-4ZM8 21h8"/>',
+      knot:'<path d="M7 7c3-3 7-3 10 0s3 7 0 10-7 3-10 0-3-7 0-10Zm0 0 10 10m0-10L7 17"/>',
+      orbit:'<ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-35 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(35 12 12)"/><circle cx="12" cy="12" r="1.5"/>',
+      petal:'<path d="M12 12C4 9 7 3 12 3c5 0 8 6 0 9Zm0 0c3-8 9-5 9 0 0 5-6 8-9 0Zm0 0c8 3 5 9 0 9-5 0-8-6 0-9Zm0 0c-3 8-9 5-9 0 0-5 6-8 9 0Z"/><circle cx="12" cy="12" r="1.5"/>',
+      spark:'<path d="M12 2.5 14.2 9.8 21.5 12l-7.3 2.2L12 21.5l-2.2-7.3L2.5 12l7.3-2.2L12 2.5Z"/>',
+      arch:'<path d="M4 21V11a8 8 0 0 1 16 0v10M2 21h20M8 21v-8a4 4 0 0 1 8 0v8"/>'
+    };return `<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind]||paths.rosette}</svg>`; };
     const current = Number(cycle?.current_week_number || state.currentWeek || 1);
     const prep = Number(cycle?.prep_week_number || current + 1);
     const label = setting?.setting_value ? (typeof setting.setting_value === 'string' ? setting.setting_value : String(setting.setting_value).replace(/^"|"$/g,'')) : state.pointsLabel;
@@ -761,10 +827,29 @@ async function renderSiteSettings() {
     <div class="panel soft"><div class="eyebrow">الدورة الأسبوعية المستقلة</div><h3 class="panel-title" style="margin-top:8px">الأسبوعان</h3><p class="small muted">الأسبوع الحالي هو المنشور للزوار والمشاركة، وأسبوع التحضير مساحة مستقلة لإعداد المحتوى والاختبارات. تعديل أحدهما لا يغيّر الآخر.</p>
     <form id="weekCycleForm"><div class="split"><div class="field"><label>الأسبوع الحالي المنشور</label><input id="currentWeekInput" type="text" required value="${weekLabel(current)}"></div><div class="field"><label>أسبوع التحضير القادم</label><input id="prepWeekInput" type="text" required value="${weekLabel(prep)}"></div></div><div class="page-tools"><button class="action" type="submit">حفظ الأسبوعين</button><button class="action secondary" type="button" id="publishPrepWeek">اعتماد أسبوع التحضير كحالي</button></div><div class="notice" id="weekCycleNotice"></div></form>
     <div class="stat-grid" style="margin-top:16px"><div class="stat"><b>${weekLabel(current)}</b><span>الحالي — ظاهر للزوار</span></div><div class="stat"><b>${weekLabel(prep)}</b><span>التحضير — غير منشور</span></div></div></div>
-    <div class="panel soft"><div class="eyebrow">علامات لوحة الصدارة</div><h3 class="panel-title" style="margin-top:8px">النقوش المصغّرة للمراكز والتحديات</h3><p class="small muted">اختاري نقشًا خطّيًا صغيرًا محفورًا بهدوء بجانب رقم المركز، بعيدًا عن الإيموجي. يمكنك تخصيص نقش مستقل لكل مركز ولإنجازات التحديات.</p><form id="medalIconsForm"><div class="split">${[['medal_first','المركز الأول','rosette'],['medal_second','المركز الثاني','diamond'],['medal_third','المركز الثالث','star'],['challenge_medal','إنجازات التحديات','laurel']].map(([key,label,def])=>`<div class="field medal-choice-field"><label>${label}</label><div class="medal-choice-preview" data-medal-preview="${key}">${medalSvg(medalMap.get(key)||def)}<span>${[['rosette','وردة محفورة'],['laurel','غصنا غار'],['diamond','ماسة خطية'],['crown','تاج رفيع'],['star','نجمة نقشية']].find(x=>x[0]===(medalMap.get(key)||def))?.[1]||'وردة محفورة'}</span></div><select name="${key}" data-medal-select="${key}">${[['rosette','وردة محفورة'],['laurel','غصنا غار'],['diamond','ماسة خطية'],['crown','تاج رفيع'],['star','نجمة نقشية']].map(([v,l])=>`<option value="${v}" ${(medalMap.get(key)||def)===v?'selected':''}>${l}</option>`).join('')}</select></div>`).join('')}</div><button class="action">حفظ النقوش</button><div id="medalIconsNotice" class="notice"></div></form></div>
+    <div class="panel soft"><div class="eyebrow">علامات لوحة الصدارة</div><h3 class="panel-title" style="margin-top:8px">النقوش المصغّرة للمراكز والتحديات</h3><p class="small muted">اختاري نقشًا خطّيًا صغيرًا محفورًا بهدوء بجانب رقم المركز، بعيدًا عن الإيموجي. يمكنك تخصيص نقش مستقل لكل مركز ولإنجازات التحديات.</p><form id="medalIconsForm"><div class="split">${[['medal_first','المركز الأول','rosette'],['medal_second','المركز الثاني','diamond'],['medal_third','المركز الثالث','star'],['challenge_medal','إنجازات التحديات','laurel']].map(([key,label,def])=>{const chosen=medalMap.get(key)||def;return `<div class="field medal-choice-field"><label>${label}</label><div class="medal-choice-preview" data-medal-preview="${key}">${medalSvg(chosen)}<span>${medalLabels[chosen]||medalLabels.rosette}</span></div><select name="${key}" data-medal-select="${key}">${medalOptions.map(([v,l])=>`<option value="${v}" ${chosen===v?'selected':''}>${l}</option>`).join('')}</select></div>`;}).join('')}</div><button class="action" type="submit">حفظ النقوش</button><div id="medalIconsNotice" class="notice"></div></form></div>
     <div class="panel soft"><div class="eyebrow">إعادة تهيئة الاختبارات والتحديات</div><h3 class="panel-title" style="margin-top:8px">البدء من جديد لأسبوع محدد</h3><p class="small muted">تصفير الاختبارات يحذف اختبارات الأسبوع نفسها من النشر، مع كل أسئلتها وخياراتها وإجاباتها النموذجية ومحاولات المشاركين وإجاباتهم ودرجاتهم؛ فيعود الأسبوع كأنه لم يُنشأ فيه اختبار. لا يمس التحديات أو تعديلات الكوينز. حذف اختبار منفرد متاح من بطاقة الاختبار نفسها.</p><div class="field"><label>رقم الأسبوع</label><input id="resetExamWeek" type="number" min="1" value="${current}"></div><div class="page-tools"><button type="button" class="action danger" id="resetExamAttempts">تصفير الاختبارات</button><button type="button" class="action danger" id="resetChallengeAttempts">تصفير التحديات</button></div><div id="resetExamNotice" class="notice"></div><div id="resetChallengeNotice" class="notice"></div></div>`;
-    $('medalIconsForm').querySelectorAll('[data-medal-select]').forEach(select=>select.addEventListener('change',()=>{const key=select.dataset.medalSelect,preview=document.querySelector(`[data-medal-preview="${key}"]`),kind=select.value,labels={rosette:'وردة محفورة',laurel:'غصنا غار',diamond:'ماسة خطية',crown:'تاج رفيع',star:'نجمة نقشية'};if(preview)preview.innerHTML=medalSvg(kind)+`<span>${labels[kind]}</span>`;}));
-    $('medalIconsForm').onsubmit = async e => { e.preventDefault(); const b=e.submitter;b.disabled=true;try{for(const key of ['medal_first','medal_second','medal_third','challenge_medal']){const value=e.currentTarget.elements[key].value.trim();const {error}=await db.from('site_settings').upsert({setting_key:key,setting_value:value,updated_by:state.user.id},{onConflict:'setting_key'});if(error)throw error;}$('medalIconsNotice').textContent='تم حفظ النقوش المصغّرة.';$('medalIconsNotice').className='notice success';}catch(err){$('medalIconsNotice').textContent=err.message;$('medalIconsNotice').className='notice error';}finally{b.disabled=false;}};
+    const medalForm = $('medalIconsForm');
+    medalForm?.querySelectorAll('[data-medal-select]').forEach(select=>select.addEventListener('change',()=>{const key=select.dataset.medalSelect,preview=medalForm.querySelector(`[data-medal-preview="${key}"]`),kind=select.value;if(preview)preview.innerHTML=medalSvg(kind)+`<span>${medalLabels[kind]||medalLabels.rosette}</span>`;}));
+    if (medalForm) medalForm.onsubmit = async e => {
+      e.preventDefault();
+      const form = e.currentTarget;
+      const button = form.querySelector('button[type="submit"]');
+      const notice = form.querySelector('#medalIconsNotice');
+      // Read every field before the first await: Event.currentTarget becomes null after dispatch.
+      const values = ['medal_first','medal_second','medal_third','challenge_medal'].map(key=>[key,form.elements.namedItem(key)?.value || '']);
+      if(button) button.disabled=true;
+      try {
+        const {error}=await db.from('site_settings').upsert(
+          values.map(([setting_key,setting_value])=>({setting_key,setting_value,updated_by:state.user.id})),
+          {onConflict:'setting_key'}
+        );
+        if(error) throw error;
+        if(notice){notice.textContent='تم حفظ النقوش المصغّرة.';notice.className='notice success';}
+      } catch(err) {
+        if(notice){notice.textContent=err.message||'تعذّر حفظ النقوش.';notice.className='notice error';}
+      } finally { if(button) button.disabled=false; }
+    };
     $('resetExamAttempts').onclick=async()=>{const week=Number($('resetExamWeek').value);if(!Number.isInteger(week)||week<1){$('resetExamNotice').textContent='أدخلي رقم أسبوع صحيحًا.';return;}if(!confirm(`سيتم حذف كل اختبارات الأسبوع ${week} نفسها، مع الأسئلة والخيارات والإجابات النموذجية وكل المحاولات والإجابات والدرجات المرتبطة بها. سيعود الأسبوع كأنه لم يُنشر فيه اختبار قط. لا يمكن التراجع. هل تؤكدين؟`))return;const b=$('resetExamAttempts');b.disabled=true;try{const {data,error}=await db.rpc('owner_reset_exam_week',{p_week_number:week});if(error)throw error;$('resetExamNotice').textContent=`اكتمل التصفير. عدد الاختبارات المحذوفة: ${Number(data||0)}.`;$('resetExamNotice').className='notice success';}catch(err){$('resetExamNotice').textContent=(err.code==='PGRST202'||/schema cache|Could not find the function/i.test(err.message))?'دالة التصفير غير موجودة في قاعدة البيانات أو لم تُحدّث الذاكرة المؤقتة. نفّذي ملف SQL المرفق ثم أعيدي تحميل الصفحة.':err.message;$('resetExamNotice').className='notice error';}finally{b.disabled=false;}};
     $('resetChallengeAttempts').onclick=async()=>{const week=Number($('resetExamWeek').value);if(!Number.isInteger(week)||week<1){$('resetChallengeNotice').textContent='أدخلي رقم أسبوع صحيحًا.';return;}if(!confirm(`سيتم حذف مشاركات ونتائج وجلسات تحديات الأسبوع ${week} نهائيًا وإعادة فتح التحديات المنشورة. هل تؤكدين؟`))return;const b=$('resetChallengeAttempts');b.disabled=true;try{const {data,error}=await db.rpc('owner_reset_challenge_week',{p_week_number:week});if(error)throw error;$('resetChallengeNotice').textContent=`اكتمل التصفير. عدد المشاركات المحذوفة: ${Number(data||0)}.`;$('resetChallengeNotice').className='notice success';}catch(err){$('resetChallengeNotice').textContent=(err.code==='PGRST202'||/schema cache|Could not find the function/i.test(err.message))?'دالة التصفير غير موجودة في قاعدة البيانات أو لم تُحدّث الذاكرة المؤقتة. نفّذي ملف SQL المرفق ثم أعيدي تحميل الصفحة.':err.message;$('resetChallengeNotice').className='notice error';}finally{b.disabled=false;}};
     $('pointsLabelForm').onsubmit = async e => { e.preventDefault(); const b=e.submitter;b.disabled=true;try{const v=$('pointsLabelInput').value.trim();if(!v)throw new Error('اكتبي اسمًا صالحًا.');const {error}=await db.from('site_settings').upsert({setting_key:'points_label',setting_value:v,updated_by:state.user.id},{onConflict:'setting_key'});if(error)throw error;state.pointsLabel=v;$('pointsLabelNotice').textContent='تم حفظ الاسم.';$('pointsLabelNotice').className='notice success';}catch(err){$('pointsLabelNotice').textContent=err.message;$('pointsLabelNotice').className='notice error';}finally{b.disabled=false;}};
@@ -774,4 +859,4 @@ async function renderSiteSettings() {
 
 
   return { renderAdmins, adminError, runAdminTab, renderAdminDashboard, renderAdminContent, renderAdminChallenges, renderChallengeReviews, renderAdminUsers, userAdminCard, renderAdminProfileComments, renderAdminExams, renderAdminLeaders, renderAdminStatistics, renderPublishingSettings, renderAdminReports, renderAdminAudit, renderAdminArchive, renderSiteSettings };
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          }
+}
