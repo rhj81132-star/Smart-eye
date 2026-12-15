@@ -447,6 +447,7 @@ function render() {
         profile: profileModule.renderProfile,
         questions: learningModule.renderQuestions,
         challenges: learningModule.renderChallenges,
+        'challenge-results': learningModule.renderChallengeResultsPage,
         content: learningModule.renderContent,
         leaders: profileModule.renderLeaders,
         about: aboutModule.renderAbout,
@@ -483,9 +484,11 @@ const moduleContext = {
 
 const profileModule = createProfileModule(moduleContext);
 const learningModule = createLearningModule(moduleContext);
+window.addEventListener('smart-eye-review-attempt', event => learningModule.reviewAttempt(event.detail?.attemptId));
 const aboutModule = createAboutModule(moduleContext);
 const adminModule = createAdminModule(moduleContext);
 const setupModule = createSetupModule(moduleContext);
 
 startSiteUpdateChecker();
 boot();
+ 
