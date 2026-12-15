@@ -12,7 +12,17 @@ export function createProfileModule(ctx) {
       laurel:'<path d="M8 20C3 15 3 8 7 4c3 3 4 7 2 11M16 20c5-5 5-12 1-16-3 3-4 7-2 11M8 20l4-5 4 5"/><path d="M7 8l3 2m-2 4 3 1m6-7-3 2m2 4-3 1"/>',
       diamond:'<path d="m12 2.8 8 8.2-8 10.2L4 11l8-8.2Z"/><path d="M4 11h16M8 6l4 15 4-15"/>',
       crown:'<path d="m3 7 4.5 4L12 4l4.5 7L21 7l-2 12H5L3 7Z"/><path d="M6 16h12"/>',
-      star:'<path d="m12 2.5 2.7 6.1 6.6.6-5 4.4 1.5 6.5-5.8-3.4-5.8 3.4 1.5-6.5-5-4.4 6.6-.6L12 2.5Z"/>'
+      star:'<path d="m12 2.5 2.7 6.1 6.6.6-5 4.4 1.5 6.5-5.8-3.4-5.8 3.4 1.5-6.5-5-4.4 6.6-.6L12 2.5Z"/>',
+      sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1m0-14.2L17 7M7 17l-2.1 2.1"/>',
+      crescent:'<path d="M18.5 3.8A9 9 0 1 0 20 18.5 8 8 0 0 1 18.5 3.8Z"/><path d="m8 8 1 .8M7 13l1 .2"/>',
+      compass:'<circle cx="12" cy="12" r="9"/><path d="m15.8 8.2-2.5 5.1-5.1 2.5 2.5-5.1 5.1-2.5Z"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+      shield:'<path d="M12 2.5 20 6v5.2c0 5-3.3 8.4-8 10.3-4.7-1.9-8-5.3-8-10.3V6l8-3.5Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/>',
+      fleur:'<path d="M12 21V9m0 0C5 9 5 3 9 3c2 0 3 3 3 6Zm0 0c7 0 7-6 3-6-2 0-3 3-3 6ZM12 14c-5-4-8 1-5 4 2 1 4-1 5-4Zm0 0c5-4 8 1 5 4-2 1-4-1-5-4ZM8 21h8"/>',
+      knot:'<path d="M7 7c3-3 7-3 10 0s3 7 0 10-7 3-10 0-3-7 0-10Zm0 0 10 10m0-10L7 17"/>',
+      orbit:'<ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-35 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(35 12 12)"/><circle cx="12" cy="12" r="1.5"/>',
+      petal:'<path d="M12 12C4 9 7 3 12 3c5 0 8 6 0 9Zm0 0c3-8 9-5 9 0 0 5-6 8-9 0Zm0 0c8 3 5 9 0 9-5 0-8-6 0-9Zm0 0c-3 8-9 5-9 0 0-5 6-8 9 0Z"/><circle cx="12" cy="12" r="1.5"/>',
+      spark:'<path d="M12 2.5 14.2 9.8 21.5 12l-7.3 2.2L12 21.5l-2.2-7.3L2.5 12l7.3-2.2L12 2.5Z"/>',
+      arch:'<path d="M4 21V11a8 8 0 0 1 16 0v10M2 21h20M8 21v-8a4 4 0 0 1 8 0v8"/>'
     };
     const key = Object.hasOwn(shapes,kind) ? kind : 'laurel';
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" class="engraved-medal" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${shapes[key]}</svg>`;
@@ -493,7 +503,7 @@ export function createProfileModule(ctx) {
   async function renderLeaders() {
     const body = $('pageBody');
     const [{ data: leaders, error }, { data: shared, error: sharedError }, { data: totalShared, error: totalSharedError }, { data: medalSettings, error: medalError }] = await Promise.all([
-      db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).limit(500),
+      db.from('leaderboard').select('user_id,display_name,total_points,rank_number').order('total_points', { ascending: false }).order('display_name', { ascending: true }).limit(500),
       db.from('leaderboard_shared_exam_achievements').select('user_id,title,subtitle,score,max_score,achieved_at,subject_id').order('achieved_at', { ascending: false }).limit(1000),
       db.from('exam_total_achievement_shares').select('exam_attempts!inner(user_id,score,weekly_exams(title))').eq('show_on_leaderboard',true),
       db.from('site_public_settings').select('setting_key,setting_value').in('setting_key',['medal_first','medal_second','medal_third','challenge_medal'])
@@ -529,4 +539,3 @@ export function createProfileModule(ctx) {
 
   return { renderProfile, renderLeaders };
 }
- 
