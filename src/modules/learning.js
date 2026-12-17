@@ -106,13 +106,59 @@ async function openChallenge(id) {
     tick();timer=setInterval(()=>{if(!host.isConnected){clearInterval(timer);clearTimeout(saveTimer);return;}tick();},1000);
 }
 
-async function renderQuestions(weekParam) { const body = $('pageBody'); const week = Number(weekParam || state.currentWeek || 0); if (!week) {
-    body.innerHTML = empty('لا توجد اختبارات منشورة حاليًا.');
-    return;
-} const [{ data: exams, error: ee }, { data: subjects, error: se }] = await Promise.all([db.from('weekly_exams').select('*').eq('week_number', week).in('status', ['published', 'closed']).order('group_key'), db.from('subjects').select('id,name_ar,group_key,sort_order').eq('is_active', true).order('sort_order')]); if (ee)
-    throw ee; if (se)
-    throw se; const { data: attempts, error: ae } = await db.from('exam_attempts').select('id,exam_id,status,score,submitted_at').eq('user_id', state.user.id); if (ae)
-    throw ae; const amap = new Map((attempts || []).map(a => [a.exam_id, a])); body.innerHTML = `<div class="section-kicker">${weekLabel(week)}</div>`+groups.map(g => { const e = (exams || []).find(x => x.group_key === g.key); const a = e ? amap.get(e.id) : null; return `<section class="panel"><div class="row"><div><div class="eyebrow">${g.name}</div><h3 class="panel-title" style="margin:8px 0 0">${esc(e?.title || g.name)}</h3></div><span class="pill">${g.points} درجة</span></div><p class="small muted">${g.subjects.length} مواد · محاولة واحدة</p>${!e ? empty('لم يُنشر هذا الاختبار بعد.') : (e.status === 'closed' || (e.closes_at && new Date(e.closes_at) <= new Date())) ? `${a?.status === 'submitted' ? `<div class="notice success">أنهيت الاختبار · نتيجتك ${Number(a.score || 0)} درجة</div>` : a?.status === 'abandoned' ? '<div class="notice">سبق إلغاء محاولتك؛ لا تتوفر محاولة جديدة.</div>' : ''}<button class="action secondary" data-review="${e.id}">معاينة</button><div class="small dim">الاختبار مغلق. المعاينة متاحة للجميع وتتضمن الإجابات الصحيحة.</div>` : a?.status === 'submitted' ? `<div class="notice success">أنهيت الاختبار · نتيجتك ${Number(a.score || 0)} درجة</div><button class="action secondary" data-review="${e.id}">عرض التصحيح</button>` : a?.status === 'abandoned' ? `<div class="notice">تم إلغاء مشاركتك في هذا الاختبار، ولا تتوفر محاولة أخرى.</div>` : a?.status === 'in_progress' && e.status === 'published' && new Date(e.closes_at) > new Date() ? `<button class="action" data-start="${e.id}">استكمال الاختبار</button><div class="small dim" style="margin-top:10px">المدة: ${e.duration_minutes} دقيقة</div>` : e.status === 'published' && Number(week) === Number(state.currentWeek) && new Date(e.closes_at) > new Date() ? `<button class="action" data-start="${e.id}">دخول الاختبار</button><div class="small dim" style="margin-top:10px">المدة: ${e.duration_minutes} دقيقة</div>` : `<div class="notice">انتهى الاختبار؛ لا تتوفر محاولة جديدة.</div>`}</section>`; }).join(''); body.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startExam(b.dataset.start)); body.querySelectorAll('[data-review]').forEach(b => b.onclick = () => reviewExam(b.dataset.review)); }
+async function renderQuestions(weekParam) {
+    const body = $('pageBody');
+    const week = Number(weekParam || state.currentWeek || 0);
+    if (!week) { body.innerHTML = empty('لا توجد اختبارات منشورة حاليًا.'); return; }
+    const [{ data: exams, error: ee }, { data: subjects, error: se }] = await Promise.all([
+      db.from('weekly_exams').select('*').eq('week_number', week).in('status', ['published', 'closed']).order('group_key'),
+      db.from('subjects').select('id,name_ar,group_key,sort_order').eq('is_active', true).order('sort_order')
+    ]);
+    if (ee) throw ee;
+    if (se) throw se;
+    const { data: attempts, error: ae } = await db.from('exam_attempts')
+      .select('id,exam_id,status,score,submitted_at').eq('user_id', state.user.id);
+    if (ae) throw ae;
+    const amap = new Map((attempts || []).map(a => [a.exam_id, a]));
+    body.innerHTML = `<div class="section-kicker">${weekLabel(week)}</div>` + groups.map(g => {
+      const e = (exams || []).find(x => x.group_key === g.key);
+      const a = e ? amap.get(e.id) : null;
+      let content = '';
+      if (!e) content = empty('لم يُنشر هذا الاختبار بعد.');
+      else if (a?.status === 'submitted') {
+        content = `<div class="notice success">أنهيت الاختبار · نتيجتك ${Number(a.score || 0)} درجة</div>
+          <button class="action secondary" data-saved-result="${e.id}">عرض التصحيح والدرجة</button>`;
+      } else if (a?.status === 'abandoned') {
+        content = '<div class="notice">سبق إلغاء محاولتك؛ لا تتوفر محاولة جديدة.</div>';
+      } else if (e.status === 'closed' || (e.closes_at && new Date(e.closes_at) <= new Date())) {
+        content = `<button class="action secondary" data-review="${e.id}">معاينة</button>
+          <div class="small dim">الاختبار مغلق. المعاينة متاحة للجميع وتتضمن الإجابات الصحيحة.</div>`;
+      } else if (a?.status === 'in_progress' && e.status === 'published' && new Date(e.closes_at) > new Date()) {
+        content = `<button class="action" data-start="${e.id}">استكمال الاختبار</button><div class="small dim" style="margin-top:10px">المدة: ${e.duration_minutes} دقيقة</div>`;
+      } else if (e.status === 'published' && Number(week) === Number(state.currentWeek) && new Date(e.closes_at) > new Date()) {
+        content = `<button class="action" data-start="${e.id}">دخول الاختبار</button><div class="small dim" style="margin-top:10px">المدة: ${e.duration_minutes} دقيقة</div>`;
+      } else content = '<div class="notice">انتهى الاختبار؛ لا تتوفر محاولة جديدة.</div>';
+      return `<section class="panel"><div class="row"><div><div class="eyebrow">${g.name}</div><h3 class="panel-title" style="margin:8px 0 0">${esc(e?.title || g.name)}</h3></div><span class="pill">${g.points} درجة</span></div><p class="small muted">${g.subjects.length} مواد · محاولة واحدة</p>${content}</section>`;
+    }).join('');
+    body.querySelectorAll('[data-start]').forEach(b => b.onclick = () => startExam(b.dataset.start));
+    body.querySelectorAll('[data-review]').forEach(b => b.onclick = () => reviewExam(b.dataset.review));
+    body.querySelectorAll('[data-saved-result]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try { await openSavedExamResult(b.dataset.savedResult); }
+      catch (error) { notify(error.message || 'تعذّر فتح النتيجة.', 'error'); b.disabled = false; }
+    });
+}
+
+async function openSavedExamResult(examId) {
+    const [{ data: exam, error: examError }, { data: attempt, error: attemptError }] = await Promise.all([
+      db.from('weekly_exams').select('*').eq('id', examId).single(),
+      db.from('exam_attempts').select('id,exam_id,status,score,submitted_at').eq('exam_id', examId).eq('user_id', state.user.id).maybeSingle()
+    ]);
+    if (examError) throw examError;
+    if (attemptError) throw attemptError;
+    if (!attempt || attempt.status !== 'submitted') throw new Error('لا توجد نتيجة مسلّمة لهذا الاختبار.');
+    await renderImmediateExamResult(exam, attempt, attempt.score, false);
+}
 
 async function startExam(examId) {
     const { data: exam, error: examError } = await db.from('weekly_exams').select('*').eq('id', examId).single();
@@ -244,20 +290,36 @@ async function renderImmediateExamResult(exam, attempt, finalScore, auto = false
     const body = $('pageBody');
     const attemptId = attempt?.id || attempt?.attempt_id;
     if (!attemptId) throw new Error('تم حفظ التسليم، لكن معرّف المحاولة غير متاح لقراءة التصحيح.');
-    body.innerHTML = '<div class="panel"><div class="loading">تم تسليم الاختبار وحفظ الدرجة. جارٍ تحميل التصحيح…</div><p class="small muted">قد يستغرق عرض تفاصيل الإجابات لحظات؛ لا تحتاج إلى إعادة الاختبار.</p></div>'; 
+    body.innerHTML = '<div class="panel"><div class="loading">جارٍ تحميل الدرجة والتصحيح…</div><p class="small muted">يمكنك العودة إلى هذه الصفحة في أي وقت من قائمة الاختبارات.</p></div>';
     try {
-    const [{ data: allQuestions, error: qe }, { data: answers, error: ae }, { data: subjects, error: se }, { data: assignedRows, error: assignedError }] = await Promise.all([
+      const [
+        { data: allQuestions, error: qe },
+        { data: answers, error: ae },
+        { data: subjects, error: se },
+        { data: assignedRows, error: assignedError },
+        { data: totalShare, error: totalShareError },
+        { data: subjectShares, error: subjectSharesError }
+      ] = await Promise.all([
         db.from('exam_questions').select('id,subject_id,question_text,points,sort_order,image_path,question_options(id,option_text,sort_order),question_answer_keys(correct_option_id,explanation)').eq('exam_id', exam.id).order('sort_order'),
         db.from('exam_answers').select('question_id,selected_option_id').eq('attempt_id', attemptId),
         db.from('subjects').select('id,name_ar').eq('is_active', true),
-        ((state.roles.includes('question_setter') && !state.roles.includes('owner') && !state.roles.includes('supervisor')) ? db.from('subject_question_setters').select('subject_id').eq('user_id',state.user.id) : Promise.resolve({data:[],error:null}))
-    ]);
-    if (qe) throw qe; if (ae) throw ae; if (se) throw se; if (assignedError) throw assignedError;
-    const assignedSubjectIds = new Set((assignedRows || []).map(x=>x.subject_id));
-    const questions = (allQuestions || []).filter(q=>!assignedSubjectIds.has(q.subject_id));
-    const selected = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
-    const subjectNames = new Map((subjects || []).map(x => [x.id, x.name_ar]));
-    const rows = (questions || []).map((q, i) => {
+        ((state.roles.includes('question_setter') && !state.roles.includes('owner') && !state.roles.includes('supervisor')) ? db.from('subject_question_setters').select('subject_id').eq('user_id',state.user.id) : Promise.resolve({data:[],error:null})),
+        db.from('exam_total_achievement_shares').select('show_on_profile,show_on_leaderboard').eq('attempt_id', attemptId).maybeSingle(),
+        db.from('exam_achievement_shares').select('subject_id,show_on_profile').eq('attempt_id', attemptId)
+      ]);
+      if (qe) throw qe;
+      if (ae) throw ae;
+      if (se) throw se;
+      if (assignedError) throw assignedError;
+      if (totalShareError) throw totalShareError;
+      if (subjectSharesError) throw subjectSharesError;
+
+      const assignedSubjectIds = new Set((assignedRows || []).map(x => x.subject_id));
+      const questions = (allQuestions || []).filter(q => !assignedSubjectIds.has(q.subject_id));
+      const selected = new Map((answers || []).map(a => [a.question_id, a.selected_option_id]));
+      const subjectNames = new Map((subjects || []).map(x => [x.id, x.name_ar]));
+      const savedSubjectShares = new Map((subjectShares || []).map(x => [x.subject_id, Boolean(x.show_on_profile)]));
+      const rows = questions.map((q, i) => {
         const key = Array.isArray(q.question_answer_keys) ? q.question_answer_keys[0] : q.question_answer_keys;
         const correctId = key?.correct_option_id;
         const chosenId = selected.get(q.id);
@@ -265,59 +327,69 @@ async function renderImmediateExamResult(exam, attempt, finalScore, auto = false
         const chosenOption = (q.question_options || []).find(o => o.id === chosenId);
         const isCorrect = Boolean(correctId && chosenId === correctId);
         return { q, i, key, correctOption, chosenOption, isCorrect };
-    });
-    const wrong = rows.filter(x => !x.isCorrect);
-    const bySubject = new Map();
-    for (const row of rows) {
+      });
+      const wrong = rows.filter(x => !x.isCorrect);
+      const bySubject = new Map();
+      for (const row of rows) {
         const current = bySubject.get(row.q.subject_id) || { score: 0, max: 0 };
         current.max += Number(row.q.points || 0);
         if (row.isCorrect) current.score += Number(row.q.points || 0);
         bySubject.set(row.q.subject_id, current);
-    }
-    const subjectCards = [...bySubject.entries()].map(([subjectId, score]) => `
-      <article class="result-share-subject">
-        <div class="row"><strong>${subjectMark(subjectId,17)} ${esc(subjectNames.get(subjectId) || subjectId)}</strong><span class="score">${score.score} / ${score.max}</span></div>
-        <label class="result-share-option"><input type="checkbox" data-result-profile="${esc(subjectId)}"><span><strong>إضافة درجة المادة إلى سجلي الشخصي</strong><small>تظهر في سجل حسابك ويمكنك حذفها لاحقًا، دون تعديل الدرجة الأصلية.</small></span></label>
-      </article>`).join('');
-    body.innerHTML = `<section class="exam-result-page">
-      <header class="exam-result-hero"><div class="eyebrow">SMART EYE / EXAM RESULT</div><h2>${auto ? 'انتهى الاختبار' : 'أُعلنت نتيجتك'}</h2><p>${esc(exam.title || 'نتيجة الاختبار')}</p><strong class="exam-result-score">${Number(finalScore || 0).toLocaleString('en-US')}</strong><span>الدرجة النهائية</span><div class="result-total-actions"><button type="button" class="action secondary" id="toggleTotalProfile" aria-pressed="false">مشاركة إلى الحساب الشخصي</button><button type="button" class="action secondary" id="toggleTotalBoard" aria-pressed="false">مشاركة إلى لوحة الصدارة</button></div></header>
-      <section class="panel"><div class="row"><h3 class="panel-title">التصحيح والمراجعة</h3><span class="pill">${wrong.length} إجابة غير صحيحة</span></div>
-      ${wrong.length ? wrong.map(({q,i,key,correctOption,chosenOption}) => `<article class="question result-question"><div class="eyebrow">${esc(subjectNames.get(q.subject_id) || '')} · السؤال ${i+1}</div><h4>${esc(q.question_text)}</h4>${q.image_path ? `<img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال">` : ''}<p class="result-your-answer">إجابتك: <strong>${esc(chosenOption?.option_text || 'لم تُجب')}</strong></p><p class="result-correct-answer">الإجابة الصحيحة: <strong>${esc(correctOption?.option_text || 'لم تُحدد إجابة نموذجية')}</strong></p>${key?.explanation ? `<p class="result-explanation">سبب الصحة: ${esc(key.explanation)}</p>` : ''}</article>`).join('') : '<div class="notice success">أحسنت! جميع إجاباتك صحيحة.</div>'}</section>
-      <section class="panel result-sharing-panel"><div class="eyebrow">خيارات المشاركة</div><h3 class="panel-title">اختاري ما تريدين نشره</h3><p class="small muted" style="line-height:1.9">مشاركة الدرجة الكلية اختيار مستقل، ومشاركة درجات المواد في سجلك اختيار مستقل لكل مادة. ترك أي خيار مغلقًا يبقي ذلك الإنجاز غير منشور. لا تتغير الدرجة أو نقاطك بسبب خيارات المشاركة.</p>
-      <div class="result-share-subjects"><div class="result-share-subject"><div class="row"><strong>درجات المواد</strong><span class="small dim">اختاري درجات المواد التي تريدين إظهارها في حسابك</span></div><div class="result-subject-table"><div class="result-subject-head"><span>المادة</span><span>الدرجة</span><span>مشاركة للحساب</span></div>${[...bySubject.entries()].map(([subjectId,score])=>`<label class="result-subject-row"><span>${subjectMark(subjectId,16)} ${esc(subjectNames.get(subjectId)||subjectId)}</span><strong>${score.score} / ${score.max}</strong><input type="checkbox" data-result-profile="${esc(subjectId)}" aria-label="مشاركة درجة ${esc(subjectNames.get(subjectId)||subjectId)} في الحساب الشخصي"></label>`).join('')}</div></div></div>
-      <div class="notice" id="resultShareNotice" aria-live="polite">لم تُحفظ خيارات المشاركة بعد.</div><div class="page-tools"><button class="action" id="saveExamShares">حفظ خيارات المشاركة</button><button class="action secondary" id="backToQuestions">العودة إلى الاختبارات</button></div></section>    </section>`;
-    for (const [id, label] of [['toggleTotalProfile','مشاركة الدرجة في الحساب الشخصي'],['toggleTotalBoard','مشاركة الدرجة في لوحة الصدارة']]) {
-      const button = $(id);
-      button.onclick = () => { const on = button.getAttribute('aria-pressed') !== 'true'; button.setAttribute('aria-pressed', String(on)); button.classList.toggle('selected', on); button.textContent = on ? `✓ ${label}` : label; };
-    }
-    $('saveExamShares').onclick = async () => {
-        const button = $('saveExamShares'); const notice = $('resultShareNotice'); button.disabled = true; notice.textContent = 'جارٍ حفظ اختياراتك…';
+      }
+      const totalProfileChecked = Boolean(totalShare?.show_on_profile);
+      const totalRow = `<label class="result-subject-row result-subject-total"><span><strong>الدرجة الكلية</strong><small class="small dim">نتيجة الاختبار كاملة</small></span><strong>${Number(finalScore || 0).toLocaleString('en-US')}</strong><span class="result-share-cell"><input type="checkbox" data-result-profile-total ${totalProfileChecked ? 'checked' : ''} aria-label="مشاركة الدرجة الكلية إلى السجل"></span></label>`;
+      const subjectRows = [...bySubject.entries()].map(([subjectId, score]) => `
+        <label class="result-subject-row">
+          <span>${subjectMark(subjectId,16)} ${esc(subjectNames.get(subjectId) || subjectId)}</span>
+          <strong>${score.score} / ${score.max}</strong>
+          <span class="result-share-cell"><input type="checkbox" data-result-profile="${esc(subjectId)}" ${savedSubjectShares.get(subjectId) ? 'checked' : ''} aria-label="مشاركة درجة ${esc(subjectNames.get(subjectId) || subjectId)} إلى السجل"></span>
+        </label>`).join('');
+
+      body.innerHTML = `<section class="exam-result-page">
+        <header class="exam-result-hero"><div class="eyebrow">SMART EYE / EXAM RESULT</div><h2>${auto ? 'انتهى الاختبار' : 'نتيجة الاختبار'}</h2><p>${esc(exam.title || 'نتيجة الاختبار')}</p><strong class="exam-result-score">${Number(finalScore || 0).toLocaleString('en-US')}</strong><span>الدرجة النهائية</span><div class="notice success">تم حفظ نتيجتك تلقائيًا في لوحة الصدارة.</div></header>
+        <section class="panel"><div class="row"><h3 class="panel-title">التصحيح والمراجعة</h3><span class="pill">${wrong.length} إجابة غير صحيحة</span></div>
+        ${wrong.length ? wrong.map(({q,i,key,correctOption,chosenOption}) => `<article class="question result-question"><div class="eyebrow">${esc(subjectNames.get(q.subject_id) || '')} · السؤال ${i+1}</div><h4>${esc(q.question_text)}</h4>${q.image_path ? `<img class="question-image" src="${esc(db.storage.from('smart-eye-assets').getPublicUrl(q.image_path).data.publicUrl)}" alt="صورة السؤال">` : ''}<p class="result-your-answer">إجابتك: <strong>${esc(chosenOption?.option_text || 'لم تُجب')}</strong></p><p class="result-correct-answer">الإجابة الصحيحة: <strong>${esc(correctOption?.option_text || 'لم تُحدد إجابة نموذجية')}</strong></p>${key?.explanation ? `<p class="result-explanation">سبب الصحة: ${esc(key.explanation)}</p>` : ''}</article>`).join('') : '<div class="notice success">أحسنت! جميع إجاباتك صحيحة.</div>'}</section>
+        <section class="panel result-sharing-panel"><div class="eyebrow">السجل الشخصي</div><h3 class="panel-title">درجات كل المواد</h3><p class="small muted" style="line-height:1.9">اختاري الدرجات التي تريدين الاحتفاظ بها في سجل حسابك. مشاركة الدرجة هنا لا تغيّر نتيجتك الأصلية أو ترتيبك.</p>
+          <div class="result-subject-table"><div class="result-subject-head"><span>المادة</span><span>الدرجة</span><span>مشاركة إلى السجل</span></div>${totalRow}${subjectRows}</div>
+          <div class="notice" id="resultShareNotice" aria-live="polite">يمكنك تعديل خيارات السجل في أي وقت من هذه الصفحة.</div>
+          <div class="page-tools"><button class="action" id="saveExamShares">حفظ خيارات السجل</button><button class="action secondary" id="backToQuestions">العودة إلى الاختبارات</button></div>
+        </section></section>`;
+
+      $('saveExamShares').onclick = async () => {
+        const button = $('saveExamShares');
+        const notice = $('resultShareNotice');
+        button.disabled = true;
+        notice.textContent = 'جارٍ حفظ خيارات السجل…';
         try {
-            const showTotalProfile = $('toggleTotalProfile').getAttribute('aria-pressed') === 'true';
-            const showTotalBoard = $('toggleTotalBoard').getAttribute('aria-pressed') === 'true';
-            const { data: totalRows, error: totalError } = await db.from('exam_total_achievement_shares').update({
-                show_on_profile: showTotalProfile, show_on_leaderboard: showTotalBoard, updated_at: new Date().toISOString()
-            }).eq('attempt_id', attemptId).select('attempt_id');
-            if (totalError) throw totalError;
-            if (!totalRows?.length) throw new Error('لم يُنشأ سجل مشاركة الدرجة الكلية. نفّذي ترحيل مشاركة الدرجة الكلية ثم أعيدي المحاولة.');
-            for (const subjectId of bySubject.keys()) {
-                const showProfile = body.querySelector(`[data-result-profile="${CSS.escape(subjectId)}"]`).checked;
-                const { data, error } = await db.from('exam_achievement_shares').update({
-                    show_on_profile: showProfile, show_on_leaderboard: false, updated_at: new Date().toISOString()
-                }).eq('attempt_id', attemptId).eq('subject_id', subjectId).select('subject_id');
-                if (error) throw error;
-                if (!data?.length) throw new Error(`تعذّر حفظ إعداد مادة ${subjectNames.get(subjectId) || subjectId}.`);
-            }
-            const count = body.querySelectorAll('[data-result-profile]:checked').length;
-            notice.textContent = count || showTotalBoard || showTotalProfile ? 'حُفظت خياراتك. يمكنك حذف إنجاز الدرجة أو إنجاز المادة من السجل لاحقًا، ولا يمكن تعديل الدرجات.' : 'حُفظت النتيجة دون نشر الدرجة الكلية أو درجات المواد.';
-            notice.className = 'notice success';
-        } catch (error) { notice.textContent = error.message || 'تعذّر حفظ الاختيارات.'; notice.className = 'notice error'; }
-        finally { button.disabled = false; }
-    };
-    $('backToQuestions').onclick = () => { location.hash = '#questions'; };
+          const showTotalProfile = Boolean(body.querySelector('[data-result-profile-total]')?.checked);
+          const { data: totalRows, error: totalError } = await db.from('exam_total_achievement_shares').update({
+            show_on_profile: showTotalProfile,
+            show_on_leaderboard: true,
+            updated_at: new Date().toISOString()
+          }).eq('attempt_id', attemptId).select('attempt_id');
+          if (totalError) throw totalError;
+          if (!totalRows?.length) throw new Error('لم يُنشأ سجل الدرجة الكلية. أعيدي تحميل الصفحة وحاولي مجددًا.');
+          for (const subjectId of bySubject.keys()) {
+            const checkbox = body.querySelector(`[data-result-profile="${CSS.escape(subjectId)}"]`);
+            const { data, error } = await db.from('exam_achievement_shares').update({
+              show_on_profile: Boolean(checkbox?.checked),
+              show_on_leaderboard: false,
+              updated_at: new Date().toISOString()
+            }).eq('attempt_id', attemptId).eq('subject_id', subjectId).select('subject_id');
+            if (error) throw error;
+            if (!data?.length) throw new Error(`تعذّر حفظ إعداد مادة ${subjectNames.get(subjectId) || subjectId}.`);
+          }
+          notice.textContent = 'تم حفظ خيارات السجل بنجاح.';
+          notice.className = 'notice success';
+        } catch (error) {
+          notice.textContent = error.message || 'تعذّر حفظ خيارات السجل.';
+          notice.className = 'notice error';
+        } finally { button.disabled = false; }
+      };
+      $('backToQuestions').onclick = () => { location.hash = '#questions'; };
     } catch (error) {
       console.error('Immediate exam result rendering failed', error);
-      body.innerHTML = `<section class="panel"><h2 class="panel-title">تم تسليم الاختبار</h2><p class="muted">تعذّر تحميل تفاصيل التصحيح الآن، لكن تم حفظ التسليم والدرجة. يمكنك إعادة فتح النتيجة دون إعادة الاختبار.</p><p class="notice error">${esc(error.message || 'خطأ غير معروف')}</p><button class="action" id="retryExamResult">إعادة تحميل النتيجة</button><button class="action secondary" id="backToQuestions">العودة إلى الاختبارات</button></section>`;
+      body.innerHTML = `<section class="panel"><h2 class="panel-title">تم حفظ النتيجة</h2><p class="muted">تعذّر تحميل تفاصيل التصحيح الآن، لكن يمكنك إعادة فتح النتيجة دون إعادة الاختبار.</p><p class="notice error">${esc(error.message || 'خطأ غير معروف')}</p><button class="action" id="retryExamResult">إعادة تحميل النتيجة</button><button class="action secondary" id="backToQuestions">العودة إلى الاختبارات</button></section>`;
       $('retryExamResult').onclick = () => renderImmediateExamResult(exam, attempt, finalScore, auto);
       $('backToQuestions').onclick = () => { location.hash = '#questions'; };
     }
